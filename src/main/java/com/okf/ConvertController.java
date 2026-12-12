@@ -4,220 +4,93 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api")
 @CrossOrigin(origins = "http://localhost:8081")
 public class ConvertController {
-         private final SearchService searchService;
-        private final ConceptDecompositionService conceptDecompositionService;
-        private final ConceptMergeService conceptMergeService;
-        public ConvertController(SearchService searchService, ConceptDecompositionService conceptDecompositionService, ConceptMergeService conceptMergeService) {
-                this.searchService = searchService;
-                this.conceptMergeService = conceptMergeService;
-                this.conceptDecompositionService = conceptDecompositionService;
-        }
+
+    private final SearchService searchService;
+    private final ConceptDecompositionService conceptDecompositionService;
+    private final ConceptMergeService conceptMergeService;
+
+    public ConvertController(
+            SearchService searchService,
+            ConceptDecompositionService conceptDecompositionService,
+            ConceptMergeService conceptMergeService) {
+        this.searchService = searchService;
+        this.conceptDecompositionService = conceptDecompositionService;
+        this.conceptMergeService = conceptMergeService;
+    }
+
     @PostMapping("/convert")
-    public ResponseEntity<?> convertPdf(
-            @RequestParam("file") MultipartFile file) {
+    public ResponseEntity<?> convertPdf(@RequestParam("file") MultipartFile file) {
+        Path savedPdf = null;
 
         try {
-                System.out.println("APPLICATION WORKING DIRECTORY: "+ System.getProperty("user.dir"));
-            System.out.println("Received file: " + file.getOriginalFilename());
-            System.out.println("File size: " + file.getSize());
-
-            if (file.isEmpty()) {
-                return ResponseEntity.badRequest()
-                        .body("File is empty");
+            if (file == null || file.isEmpty()) {
+                return ResponseEntity.badRequest().body("File is empty.");
             }
 
             String originalName = file.getOriginalFilename();
-
-            if (originalName == null) {
-                return ResponseEntity.badRequest()
-                        .body("Invalid file name");
+            if (originalName == null || !originalName.toLowerCase().endsWith(".pdf")) {
+                return ResponseEntity.badRequest().body("Please upload a PDF file.");
             }
 
             String baseName = originalName
                     .replaceFirst("[.][^.]+$", "")
                     .replaceAll("[^a-zA-Z0-9_-]", "_");
 
-            // Get the backend project's working directory
-                Path projectDirectory = Path.of("")
-                        .toAbsolutePath()
-                        .normalize();
+            Path projectDirectory = Path.of("").toAbsolutePath().normalize();
+            Path pdfDirectory = projectDirectory.resolve("pdfs");
+            Files.createDirectories(pdfDirectory);
 
-                // Define storage directories
-                Path pdfDirectory = projectDirectory.resolve("pdfs");
-                Path knowledgeDirectory = projectDirectory.resolve("knowledge");
-
-                // Create directories if they do not exist
-                Files.createDirectories(pdfDirectory);
-                Files.createDirectories(knowledgeDirectory);
-
-                // Define absolute file paths
-                Path pdfPath = pdfDirectory.resolve(baseName + ".pdf");
-                Path markdownPath = knowledgeDirectory.resolve(baseName + ".md");
-
-                // Python conversion script
-                Path pythonScript = projectDirectory.resolve("pdf_to_markdown.py");
-
-                System.out.println("Project Directory: " + projectDirectory);
-                System.out.println("PDF Path: " + pdfPath);
-                System.out.println("Markdown Path: " + markdownPath);
-                System.out.println("Python Script: " + pythonScript);
-
-            Files.write(
-                    pdfPath,
-                    file.getBytes()
+            // Unique filename prevents a new upload from overwriting an earlier PDF.
+            savedPdf = pdfDirectory.resolve(
+                    baseName + "_" + UUID.randomUUID().toString().substring(0, 8) + ".pdf"
             );
+            file.transferTo(savedPdf);
 
-            System.out.println(
-                    "PDF saved to: " + pdfPath.toAbsolutePath()
-            );
+            System.out.println("Received PDF: " + savedPdf);
 
-            ProcessBuilder processBuilder =
-                    new ProcessBuilder(
-                            "python",
-                            "pdf_to_markdown.py",
-                            pdfPath.toString(),
-                            markdownPath.toString()
-                    );
+            ConceptDecompositionService.ProcessedDocument result =
+                    conceptDecompositionService.processPdf(savedPdf);
 
-            processBuilder.redirectErrorStream(true);
-
-            Process process =
-                    processBuilder.start();
-
-            String output =
-                    new String(
-                            process.getInputStream().readAllBytes(),
-                            StandardCharsets.UTF_8
-                    );
-
-            int exitCode =
-                    process.waitFor();
-
-            System.out.println(
-                    "Python output:\n" + output
-            );
-
-            System.out.println(
-                    "Python exit code: " + exitCode
-            );
-
-            if (exitCode != 0) {
-
-                return ResponseEntity
-                        .internalServerError()
-                        .body(
-                                "PDF conversion failed:\n"
-                                + output
-                        );
+            int savedCount = 0;
+            for (ConceptDecompositionService.ConceptNote concept : result.concepts()) {
+                conceptMergeService.saveOrMerge(concept);
+                savedCount++;
             }
 
-            String markdown =
-                Files.readString(
-                        markdownPath,
-                        StandardCharsets.UTF_8
-                );
+            searchService.reloadIndex();
 
-        System.out.println(
-                "\n========== CONCEPT DECOMPOSITION =========="
-        );
-
-        System.out.println(
-                "Sending Markdown to Ollama..."
-        );
-
-        var concepts =
-                conceptDecompositionService.decompose(
-                        markdown
-                );
-
-        System.out.println(
-                "Ollama identified "
-                        + concepts.size()
-                        + " concept(s)."
-        );
-
-        for (var concept : concepts) {
-        System.out.println(
-                "Creating concept: "
-                        + concept.title()
-                        + " -> "
-                        + concept.resource()
-        );
-        conceptMergeService.saveOrMerge(
-                concept
-        );
-        }
-
-        System.out.println(
-                "========== CONCEPT DECOMPOSITION COMPLETE ==========\n"
-        );
-
-        // The original Markdown produced by the PDF converter
-        // was only temporary input for concept decomposition.
-        // Do not keep it as a knowledge document.
-        try {
-
-        Files.deleteIfExists(
-                markdownPath
-        );
-
-        System.out.println(
-                "Temporary raw Markdown deleted: "
-                        + markdownPath.getFileName()
-        );
-
-        } catch (IOException e) {
-
-        System.out.println(
-                "Warning: could not delete temporary Markdown: "
-                        + e.getMessage()
-        );
-        }
-
-        // Reload the OKF search index so only the newly
-        // generated concept Markdown files are indexed.
-        searchService.reloadIndex();
-
-        return ResponseEntity.ok(
-                new ConvertResponse(
-                        "Concept decomposition completed",
-                        markdown
-                )
-        );
+            return ResponseEntity.ok(
+                    new ConvertResponse(
+                            "Document processed successfully. " + savedCount + " concept(s) processed.",
+                            result.markdown(),
+                            savedCount
+                    )
+            );
 
         } catch (Exception e) {
-
             e.printStackTrace();
-
-            return ResponseEntity
-                    .internalServerError()
-                    .body(
-                            "Conversion error: "
-                            + e.getMessage()
-                    );
+            return ResponseEntity.internalServerError()
+                    .body("Document processing error: " + e.getMessage());
         }
     }
 
     public static class ConvertResponse {
-
         private final String markdownName;
         private final String markdown;
+        private final int conceptCount;
 
-        public ConvertResponse(
-                String markdownName,
-                String markdown) {
-
+        public ConvertResponse(String markdownName, String markdown, int conceptCount) {
             this.markdownName = markdownName;
             this.markdown = markdown;
+            this.conceptCount = conceptCount;
         }
 
         public String getMarkdownName() {
@@ -226,6 +99,10 @@ public class ConvertController {
 
         public String getMarkdown() {
             return markdown;
+        }
+
+        public int getConceptCount() {
+            return conceptCount;
         }
     }
 }

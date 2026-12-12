@@ -1,6 +1,3 @@
-C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\BenchmarkV4.java
-C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\BenchmarkV6.java
-C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\BenchmarkV7.java
 C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\ChatController.java
 C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\ChatMessageDTO.java
 C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\ChatRequestDTO.java
@@ -12,7 +9,6 @@ C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\ConceptSimilarityServic
 C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\ConvertController.java
 C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\Document.java
 C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\DocumentEmbedding.java
-C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\EmbeddingTest.java
 C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\InvertedIndex.java
 C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\InvertedIndexV3.java
 C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\KnowledgeGraphBuilder.java
@@ -38,5 +34,4 @@ C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\SearchResultDTO.java
 C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\SearchService.java
 C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\SemanticIndex.java
 C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\SemanticSearchEngine.java
-C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\SemanticSearchTest.java
 C:\Users\KIIT\OneDrive\Desktop\OKF\src\main\java\com\okf\TextPreprocessor.java
