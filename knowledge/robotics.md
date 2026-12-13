@@ -26,7 +26,7 @@ Robotics is a field of engineering and computer science concerned with the desig
 - [Robot Navigation](robot_navigation.md)
 - [Robot Sensors](robot_sensors.md)
 - [Artificial Intelligence](artificial_intelligence.md)
+- [Introduction to Artificial Intelligence](introduction_to_artificial_intelligence.md)
 - [Computer Vision](computer_vision.md)
-- [Laptops](laptop.md)
 
 <!-- OKF_AUTO_LINKS_END -->

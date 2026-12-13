@@ -31,7 +31,10 @@ robotics and recommendation systems.
 
 ## Related Knowledge
 
+- [Introduction to Artificial Intelligence](introduction_to_artificial_intelligence.md)
+- [How AI Works](how_ai_works.md)
+- [Challenges of AI](challenges_of_ai.md)
+- [Benefits of AI](benefits_of_ai.md)
 - [Robotics](robotics.md)
-- [Computer Vision](computer_vision.md)
 
 <!-- OKF_AUTO_LINKS_END -->

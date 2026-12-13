@@ -1,3 +1,4 @@
+
 package com.okf;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -7,7 +8,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -17,6 +17,7 @@ public class ConceptDecompositionService {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public ProcessedDocument processPdf(Path pdfPath) throws Exception {
+
         if (pdfPath == null || !Files.isRegularFile(pdfPath)) {
             throw new IOException("PDF file does not exist: " + pdfPath);
         }
@@ -26,14 +27,21 @@ public class ConceptDecompositionService {
         Path script = processorDirectory.resolve("main.py");
 
         if (!Files.isRegularFile(script)) {
-            throw new IOException("DocumentProcessor script not found: " + script);
+            throw new IOException(
+                    "DocumentProcessor script not found: " + script
+            );
         }
 
-        Path outputJson = Files.createTempFile("okf-concepts-", ".json");
-        Path processLog = Files.createTempFile("okf-processor-", ".log");
+        Path outputJson = Files.createTempFile(
+                "okf-concepts-", ".json"
+        );
+
+        Path processLog = Files.createTempFile(
+                "okf-processor-", ".log"
+        );
 
         try {
-            String python = findPythonExecutable(processorDirectory);
+            String python = findPythonExecutable();
 
             ProcessBuilder builder = new ProcessBuilder(
                     python,
@@ -46,26 +54,49 @@ public class ConceptDecompositionService {
             builder.redirectErrorStream(true);
             builder.redirectOutput(processLog.toFile());
 
-            System.out.println("Starting DocumentProcessor: " + script);
-            System.out.println("Python executable: " + python);
+            System.out.println(
+                    "Starting DocumentProcessor: " + script
+            );
+
+            System.out.println(
+                    "Python executable: " + python
+            );
 
             Process process = builder.start();
-            boolean completed = process.waitFor(15, TimeUnit.MINUTES);
+
+            boolean completed = process.waitFor(
+                    15, TimeUnit.MINUTES
+            );
 
             if (!completed) {
                 process.destroyForcibly();
-                throw new IOException("Document processing timed out after 15 minutes.");
+
+                throw new IOException(
+                        "Document processing timed out after 15 minutes."
+                );
             }
 
-            String log = Files.readString(processLog, StandardCharsets.UTF_8);
-            System.out.println("DocumentProcessor output:\n" + log);
+            String log = Files.readString(
+                    processLog,
+                    StandardCharsets.UTF_8
+            );
+
+            System.out.println(
+                    "DocumentProcessor output:\n" + log
+            );
 
             if (process.exitValue() != 0) {
-                throw new IOException("DocumentProcessor failed:\n" + log);
+                throw new IOException(
+                        "DocumentProcessor failed:\n" + log
+                );
             }
 
-            if (!Files.isRegularFile(outputJson) || Files.size(outputJson) == 0) {
-                throw new IOException("DocumentProcessor did not produce its JSON output.");
+            if (!Files.isRegularFile(outputJson)
+                    || Files.size(outputJson) == 0) {
+
+                throw new IOException(
+                        "DocumentProcessor did not produce JSON output."
+                );
             }
 
             ProcessorResponse response = objectMapper.readValue(
@@ -73,11 +104,18 @@ public class ConceptDecompositionService {
                     ProcessorResponse.class
             );
 
-            if (response.concepts() == null || response.concepts().isEmpty()) {
-                throw new IOException("DocumentProcessor returned no concepts.");
+            if (response.concepts() == null
+                    || response.concepts().isEmpty()) {
+
+                throw new IOException(
+                        "DocumentProcessor returned no concepts."
+                );
             }
 
-            return new ProcessedDocument(response.markdown(), response.concepts());
+            return new ProcessedDocument(
+                    response.markdown(),
+                    response.concepts()
+            );
 
         } finally {
             Files.deleteIfExists(outputJson);
@@ -85,29 +123,25 @@ public class ConceptDecompositionService {
         }
     }
 
-    private String findPythonExecutable(Path processorDirectory) throws IOException {
+    private String findPythonExecutable() throws IOException {
+
         String configured = System.getenv("OKF_PYTHON");
+
         if (configured != null && !configured.isBlank()) {
+
             Path configuredPath = Path.of(configured);
-            if (Files.isExecutable(configuredPath)) {
+
+            if (Files.isRegularFile(configuredPath)) {
                 return configuredPath.toAbsolutePath().toString();
             }
-            throw new IOException("OKF_PYTHON does not point to an executable: " + configured);
+
+            throw new IOException(
+                    "OKF_PYTHON does not point to a valid Python executable: "
+                            + configured
+            );
         }
 
-        List<Path> candidates = List.of(
-                processorDirectory.resolve(".venv/Scripts/python.exe"),
-                processorDirectory.resolve("venv/Scripts/python.exe"),
-                processorDirectory.resolve("env/Scripts/python.exe")
-        );
-
-        for (Path candidate : candidates) {
-            if (Files.isRegularFile(candidate)) {
-                return candidate.toAbsolutePath().toString();
-            }
-        }
-
-        // Fallback: Python must be on PATH and have Docling installed.
+        // Uses globally installed Python from Windows PATH.
         return "python";
     }
 
@@ -116,7 +150,10 @@ public class ConceptDecompositionService {
             String title,
             String description,
             List<String> tags,
-            String content
+            String content,
+            String source_file,
+            String publication_date,
+            String date_basis
     ) {}
 
     public record ProcessedDocument(
@@ -126,6 +163,9 @@ public class ConceptDecompositionService {
 
     private record ProcessorResponse(
             String markdown,
+            String source_file,
+            String publication_date,
+            String date_basis,
             List<ConceptNote> concepts
     ) {}
 }
