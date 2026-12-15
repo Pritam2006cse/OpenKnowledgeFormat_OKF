@@ -7,8 +7,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
-import java.util.List;
-import java.util.Locale;
+import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,12 +22,11 @@ public class ConceptMergeService {
 
     public ConceptMergeService(
             ConceptSimilarityService conceptSimilarityService) {
-
         this.conceptSimilarityService = conceptSimilarityService;
     }
 
     /**
-     * Main entry point for updating a document.
+     * Creates a new version while preserving all previous versions.
      */
     public synchronized void replaceDocumentVersion(
             String sourceFile,
@@ -47,36 +45,40 @@ public class ConceptMergeService {
 
         String sourceId = createSourceId(sourceFile);
 
-        System.out.println("==================================");
+        // Assign readable numbers to existing versions first.
+        migrateExistingVersionNumbers(sourceId);
+
+        String versionId = UUID.randomUUID().toString();
+        int versionNumber = getNextVersionNumber(sourceId);
+
         System.out.println("Updating document: " + sourceFile);
-        System.out.println("Document ID: " + sourceId);
-        System.out.println("==================================");
+        System.out.println("Version number: " + versionNumber);
+        System.out.println("Version ID: " + versionId);
 
-        // Step 1: Remove previous contributions from this PDF.
-        removePreviousVersion(sourceId);
+        // CURRENT -> PREVIOUS; PREVIOUS -> ARCHIVED.
+        advancePreviousVersions(sourceId);
 
-        // Step 2: Save all concepts from the latest PDF.
         for (ConceptDecompositionService.ConceptNote concept : concepts) {
-
-            saveConceptWithSource(concept, sourceId, sourceFile);
+            saveConceptWithSource(
+                    concept,
+                    sourceId,
+                    versionId,
+                    versionNumber,
+                    sourceFile
+            );
         }
 
-        System.out.println(
-                "Document update completed: " + sourceFile
-        );
+        System.out.println("Document update completed: " + sourceFile);
     }
 
     /**
-     * Generates a stable ID using the original filename.
+     * Stable ID based on the original PDF filename.
      */
     private String createSourceId(String sourceFile) throws Exception {
 
-        String normalized = sourceFile
-                .trim()
-                .toLowerCase(Locale.ROOT);
+        String normalized = sourceFile.trim().toLowerCase(Locale.ROOT);
 
-        MessageDigest digest =
-                MessageDigest.getInstance("SHA-256");
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
 
         byte[] hash = digest.digest(
                 normalized.getBytes(StandardCharsets.UTF_8)
@@ -92,27 +94,27 @@ public class ConceptMergeService {
     }
 
     /**
-     * Removes all previous contributions from the given document.
+     * CURRENT -> PREVIOUS
+     * PREVIOUS -> ARCHIVED
+     * ARCHIVED remains ARCHIVED.
      */
-    private void removePreviousVersion(String sourceId)
+    private void advancePreviousVersions(String sourceId)
             throws IOException {
 
-        if (!Files.exists(knowledgeDirectory)) {
-            return;
-        }
-
-        Pattern sourcePattern = Pattern.compile(
+        Pattern pattern = Pattern.compile(
                 "(?s)<!-- OKF_SOURCE_START: "
                         + Pattern.quote(sourceId)
-                        + " -->.*?<!-- OKF_SOURCE_END: "
+                        + " \\| VERSION_ID: ([^|\\s]+)"
+                        + " \\| VERSION_NUMBER: (\\d+)"
+                        + " \\| STATUS: (CURRENT|PREVIOUS|ARCHIVED)"
+                        + " -->\\s*(.*?)"
+                        + "<!-- OKF_SOURCE_END: "
                         + Pattern.quote(sourceId)
                         + " -->"
         );
 
         try (DirectoryStream<Path> stream =
-                     Files.newDirectoryStream(
-                             knowledgeDirectory,
-                             "*.md")) {
+                     Files.newDirectoryStream(knowledgeDirectory, "*.md")) {
 
             for (Path file : stream) {
 
@@ -121,40 +123,59 @@ public class ConceptMergeService {
                         StandardCharsets.UTF_8
                 );
 
-                Matcher matcher = sourcePattern.matcher(content);
+                Matcher matcher = pattern.matcher(content);
+                StringBuffer updated = new StringBuffer();
+                boolean changed = false;
 
-                if (!matcher.find()) {
-                    continue;
+                while (matcher.find()) {
+
+                    String versionId = matcher.group(1);
+                    String versionNumber = matcher.group(2);
+                    String oldStatus = matcher.group(3);
+                    String body = matcher.group(4);
+
+                    String newStatus = switch (oldStatus) {
+                        case "CURRENT" -> "PREVIOUS";
+                        case "PREVIOUS" -> "ARCHIVED";
+                        default -> "ARCHIVED";
+                    };
+
+                    body = body.replaceFirst(
+                            "(?m)(\\*\\*Version status:\\*\\*\\s*)(CURRENT|PREVIOUS|ARCHIVED)",
+                            "$1" + newStatus
+                    );
+
+                    String replacement =
+                            "<!-- OKF_SOURCE_START: "
+                                    + sourceId
+                                    + " | VERSION_ID: "
+                                    + versionId
+                                    + " | VERSION_NUMBER: "
+                                    + versionNumber
+                                    + " | STATUS: "
+                                    + newStatus
+                                    + " -->\n"
+                                    + body
+                                    + "<!-- OKF_SOURCE_END: "
+                                    + sourceId
+                                    + " -->";
+
+                    matcher.appendReplacement(
+                            updated,
+                            Matcher.quoteReplacement(replacement)
+                    );
+
+                    changed = true;
                 }
 
-                String updated = matcher.replaceAll("");
+                matcher.appendTail(updated);
 
-                updated = removeAutoLinkBlock(updated).trim();
-
-                String body = removeYamlFrontMatter(updated).trim();
-
-                // Delete files that have no remaining knowledge.
-                if (body.isBlank()) {
-
-                    Files.deleteIfExists(file);
-
-                    System.out.println(
-                            "Deleted obsolete concept: "
-                                    + file.getFileName()
-                    );
-
-                } else {
-
+                if (changed) {
                     Files.writeString(
                             file,
-                            updated + System.lineSeparator(),
+                            updated.toString(),
                             StandardCharsets.UTF_8,
                             StandardOpenOption.TRUNCATE_EXISTING
-                    );
-
-                    System.out.println(
-                            "Removed previous source contribution from: "
-                                    + file.getFileName()
                     );
                 }
             }
@@ -162,11 +183,13 @@ public class ConceptMergeService {
     }
 
     /**
-     * Saves a concept while associating it with its source PDF.
+     * Saves a concept while associating it with its PDF version.
      */
     private void saveConceptWithSource(
             ConceptDecompositionService.ConceptNote concept,
             String sourceId,
+            String versionId,
+            int versionNumber,
             String sourceFile)
             throws Exception {
 
@@ -181,14 +204,14 @@ public class ConceptMergeService {
 
         // Exact resource match.
         if (Files.exists(resourceFile)) {
-
             appendSourceBlock(
                     resourceFile,
                     concept,
                     sourceId,
+                    versionId,
+                    versionNumber,
                     sourceFile
             );
-
             return;
         }
 
@@ -200,17 +223,17 @@ public class ConceptMergeService {
                 && similar.similarity() >= SIMILARITY_THRESHOLD) {
 
             System.out.println(
-                    "Semantic match: "
-                            + similar.file().getFileName()
+                    "Semantic match: " + similar.file().getFileName()
             );
 
             appendSourceBlock(
                     similar.file(),
                     concept,
                     sourceId,
+                    versionId,
+                    versionNumber,
                     sourceFile
             );
-
             return;
         }
 
@@ -219,6 +242,8 @@ public class ConceptMergeService {
                 resourceFile,
                 concept,
                 sourceId,
+                versionId,
+                versionNumber,
                 sourceFile
         );
     }
@@ -230,6 +255,8 @@ public class ConceptMergeService {
             Path file,
             ConceptDecompositionService.ConceptNote concept,
             String sourceId,
+            String versionId,
+            int versionNumber,
             String sourceFile)
             throws IOException {
 
@@ -238,16 +265,14 @@ public class ConceptMergeService {
         markdown.append("---\n");
         markdown.append("type: document\n");
         markdown.append("title: ").append(quote(concept.title())).append("\n");
-        markdown.append("description: ").append(quote(concept.description())).append("\n");
+        markdown.append("description: ")
+                .append(quote(concept.description())).append("\n");
 
         markdown.append("tags:\n");
 
         if (concept.tags() != null) {
-
             for (String tag : concept.tags()) {
-
                 if (tag != null && !tag.isBlank()) {
-
                     markdown.append("  - ")
                             .append(quote(tag))
                             .append("\n");
@@ -269,6 +294,8 @@ public class ConceptMergeService {
                 buildSourceBlock(
                         concept,
                         sourceId,
+                        versionId,
+                        versionNumber,
                         sourceFile
                 )
         );
@@ -281,18 +308,18 @@ public class ConceptMergeService {
                 StandardOpenOption.TRUNCATE_EXISTING
         );
 
-        System.out.println(
-                "Created concept: " + file.getFileName()
-        );
+        System.out.println("Created concept: " + file.getFileName());
     }
 
     /**
-     * Adds source information to an existing concept.
+     * Adds a new version's source information to an existing concept.
      */
     private void appendSourceBlock(
             Path file,
             ConceptDecompositionService.ConceptNote concept,
             String sourceId,
+            String versionId,
+            int versionNumber,
             String sourceFile)
             throws IOException {
 
@@ -304,6 +331,8 @@ public class ConceptMergeService {
         String sourceBlock = buildSourceBlock(
                 concept,
                 sourceId,
+                versionId,
+                versionNumber,
                 sourceFile
         );
 
@@ -319,30 +348,44 @@ public class ConceptMergeService {
                 StandardOpenOption.TRUNCATE_EXISTING
         );
 
-        System.out.println(
-                "Updated concept: " + file.getFileName()
-        );
+        System.out.println("Updated concept: " + file.getFileName());
     }
 
     /**
-     * Builds a source-specific Markdown block.
+     * Builds a source-specific versioned Markdown block.
      */
     private String buildSourceBlock(
             ConceptDecompositionService.ConceptNote concept,
             String sourceId,
+            String versionId,
+            int versionNumber,
             String sourceFile) {
 
         StringBuilder block = new StringBuilder();
 
         block.append("<!-- OKF_SOURCE_START: ")
                 .append(sourceId)
-                .append(" -->\n");
+                .append(" | VERSION_ID: ")
+                .append(versionId)
+                .append(" | VERSION_NUMBER: ")
+                .append(versionNumber)
+                .append(" | STATUS: CURRENT -->\n\n");
+
+        block.append("**Version:** ")
+                .append(versionNumber)
+                .append("\n\n");
 
         block.append("## Source Information\n\n");
 
         block.append("**Source:** ")
                 .append(sourceFile)
                 .append("\n\n");
+
+        block.append("**Version ID:** ")
+                .append(versionId)
+                .append("\n\n");
+
+        block.append("**Version status:** CURRENT\n\n");
 
         block.append("**Publication date:** ")
                 .append(safeValue(concept.publication_date()))
@@ -365,9 +408,6 @@ public class ConceptMergeService {
         return block.toString();
     }
 
-    /**
-     * Removes YAML frontmatter.
-     */
     private String removeYamlFrontMatter(String content) {
 
         String normalized = content.trim();
@@ -377,14 +417,11 @@ public class ConceptMergeService {
         }
 
         String[] lines = normalized.split("\\R", -1);
-
         int closingIndex = -1;
 
         for (int i = 1; i < lines.length; i++) {
-
             if (lines[i].trim().equals("---")
                     || lines[i].trim().equals("...")) {
-
                 closingIndex = i;
                 break;
             }
@@ -397,7 +434,6 @@ public class ConceptMergeService {
         StringBuilder result = new StringBuilder();
 
         for (int i = closingIndex + 1; i < lines.length; i++) {
-
             result.append(lines[i]);
 
             if (i < lines.length - 1) {
@@ -409,7 +445,7 @@ public class ConceptMergeService {
     }
 
     /**
-     * Removes generated Markdown links before modifying a document.
+     * Removes generated links before modifying a Markdown document.
      */
     private String removeAutoLinkBlock(String content) {
 
@@ -467,5 +503,222 @@ public class ConceptMergeService {
                 .replace("\n", " ")
                 .replace("\r", " ")
                 + "\"";
+    }
+
+    /**
+     * Returns the next sequential version number for this source.
+     */
+    private int getNextVersionNumber(String sourceId)
+            throws IOException {
+
+        int maxVersion = 0;
+
+        Pattern pattern = Pattern.compile(
+                "<!-- OKF_SOURCE_START: "
+                        + Pattern.quote(sourceId)
+                        + " \\| VERSION_ID: [^|\\s]+"
+                        + " \\| VERSION_NUMBER: (\\d+)"
+                        + " \\| STATUS: (?:CURRENT|PREVIOUS|ARCHIVED)"
+                        + " -->"
+        );
+
+        try (DirectoryStream<Path> stream =
+                     Files.newDirectoryStream(knowledgeDirectory, "*.md")) {
+
+            for (Path file : stream) {
+
+                String content = Files.readString(
+                        file,
+                        StandardCharsets.UTF_8
+                );
+
+                Matcher matcher = pattern.matcher(content);
+
+                while (matcher.find()) {
+                    maxVersion = Math.max(
+                            maxVersion,
+                            Integer.parseInt(matcher.group(1))
+                    );
+                }
+            }
+        }
+
+        return maxVersion + 1;
+    }
+
+    /**
+     * Adds version IDs and readable version numbers to older source blocks.
+     */
+    private void migrateExistingVersionNumbers(String sourceId)
+            throws IOException {
+
+        Pattern pattern = Pattern.compile(
+                "(?s)<!-- OKF_SOURCE_START: "
+                        + Pattern.quote(sourceId)
+                        + "(?: \\| VERSION_ID: ([^|\\s]+)"
+                        + "(?: \\| VERSION_NUMBER: (\\d+))?"
+                        + " \\| STATUS: (CURRENT|PREVIOUS|ARCHIVED))?"
+                        + " -->\\s*(.*?)"
+                        + "<!-- OKF_SOURCE_END: "
+                        + Pattern.quote(sourceId)
+                        + " -->"
+        );
+
+        Map<String, Integer> versionNumbers = new LinkedHashMap<>();
+        Map<String, String> versionStatuses = new LinkedHashMap<>();
+
+        String legacyVersionId = UUID.randomUUID().toString();
+
+        // First pass: collect existing version IDs and numbers.
+        try (DirectoryStream<Path> stream =
+                     Files.newDirectoryStream(knowledgeDirectory, "*.md")) {
+
+            for (Path file : stream) {
+
+                String content = Files.readString(
+                        file,
+                        StandardCharsets.UTF_8
+                );
+
+                Matcher matcher = pattern.matcher(content);
+
+                while (matcher.find()) {
+
+                    String versionId = matcher.group(1);
+                    String number = matcher.group(2);
+                    String status = matcher.group(3);
+
+                    if (versionId == null) {
+                        versionId = legacyVersionId;
+                        status = "PREVIOUS";
+                    }
+
+                    versionStatuses.putIfAbsent(
+                            versionId,
+                            status == null ? "PREVIOUS" : status
+                    );
+
+                    if (number != null) {
+                        versionNumbers.put(
+                                versionId,
+                                Integer.parseInt(number)
+                        );
+                    }
+                }
+            }
+        }
+
+        // Assign numbers to versions that do not have one.
+        List<String> missingNumbers = new ArrayList<>();
+
+        for (String versionId : versionStatuses.keySet()) {
+            if (!versionNumbers.containsKey(versionId)) {
+                missingNumbers.add(versionId);
+            }
+        }
+
+        // Older statuses receive numbers first.
+        missingNumbers.sort((a, b) ->
+                Integer.compare(
+                        statusOrder(versionStatuses.get(a)),
+                        statusOrder(versionStatuses.get(b))
+                )
+        );
+
+        int nextNumber = versionNumbers.values().stream()
+                .mapToInt(Integer::intValue)
+                .max()
+                .orElse(0) + 1;
+
+        for (String versionId : missingNumbers) {
+            versionNumbers.put(versionId, nextNumber++);
+        }
+
+        // Second pass: update the Markdown source blocks.
+        try (DirectoryStream<Path> stream =
+                     Files.newDirectoryStream(knowledgeDirectory, "*.md")) {
+
+            for (Path file : stream) {
+
+                String content = Files.readString(
+                        file,
+                        StandardCharsets.UTF_8
+                );
+
+                Matcher matcher = pattern.matcher(content);
+                StringBuffer updated = new StringBuffer();
+                boolean changed = false;
+
+                while (matcher.find()) {
+
+                    String versionId = matcher.group(1);
+                    String status = matcher.group(3);
+                    String body = matcher.group(4);
+
+                    if (versionId == null) {
+                        versionId = legacyVersionId;
+                        status = "PREVIOUS";
+                    }
+
+                    if (status == null) {
+                        status = "PREVIOUS";
+                    }
+
+                    int number = versionNumbers.get(versionId);
+
+                    // Replace any existing readable version label.
+                    body = body.replaceFirst(
+                            "(?m)^\\*\\*Version:\\*\\*.*\\R?",
+                            ""
+                    );
+
+                    String replacement =
+                            "<!-- OKF_SOURCE_START: "
+                                    + sourceId
+                                    + " | VERSION_ID: "
+                                    + versionId
+                                    + " | VERSION_NUMBER: "
+                                    + number
+                                    + " | STATUS: "
+                                    + status
+                                    + " -->\n"
+                                    + "**Version:** "
+                                    + number
+                                    + "\n\n"
+                                    + body
+                                    + "<!-- OKF_SOURCE_END: "
+                                    + sourceId
+                                    + " -->";
+
+                    matcher.appendReplacement(
+                            updated,
+                            Matcher.quoteReplacement(replacement)
+                    );
+
+                    changed = true;
+                }
+
+                matcher.appendTail(updated);
+
+                if (changed) {
+                    Files.writeString(
+                            file,
+                            updated.toString(),
+                            StandardCharsets.UTF_8,
+                            StandardOpenOption.TRUNCATE_EXISTING
+                    );
+                }
+            }
+        }
+    }
+
+    private int statusOrder(String status) {
+
+        return switch (status) {
+            case "ARCHIVED" -> 1;
+            case "PREVIOUS" -> 2;
+            case "CURRENT" -> 3;
+            default -> 2;
+        };
     }
 }

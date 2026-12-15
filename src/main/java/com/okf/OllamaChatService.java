@@ -94,6 +94,8 @@ public class OllamaChatService {
 
                 14. Do not use outside knowledge to fill gaps.
 
+                15. Always answer from version status mentioned as current. Incase a answer is not present in the version status current, then answer from the just previous version. Version number and version status both are mentioned. 
+
                 MARKDOWN KNOWLEDGE CONTEXT:
 
                 <documents>
