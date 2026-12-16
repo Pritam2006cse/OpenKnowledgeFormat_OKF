@@ -193,6 +193,7 @@ public class SemanticIndex {
         }
 
         removeDeletedDocuments(documents);
+        removeOrphanedKeywordRows();
 
         System.out.println(
                 "\nSemantic index updated successfully."
@@ -322,6 +323,24 @@ public class SemanticIndex {
      * Deletes database entries for documents
      * that are no longer present in knowledge/.
      */
+    private void removeOrphanedKeywordRows() {
+
+        String sql = """
+                DELETE FROM semantic_documents_fts
+                WHERE id NOT IN (SELECT id FROM semantic_documents)
+                """;
+
+        try (Connection connection = DriverManager.getConnection(DATABASE_URL);
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+
+            statement.executeUpdate();
+
+        } catch (SQLException e) {
+
+            throw new RuntimeException("Failed to clean the FTS5 index.", e);
+        }
+    }
+
     private void removeDeletedDocuments(List<Document> documents) {
 
         List<String> currentIds =
@@ -655,15 +674,12 @@ public class SemanticIndex {
             return matchingIds;
         }
 
-        // Remove punctuation and retain letters, numbers and underscores.
-        String cleanedQuery =
-                query.replaceAll("[^\\p{L}\\p{N}_]+", " ").trim();
+        // Stop words are dropped; each remaining word is matched as a prefix.
+        List<String> terms = QueryTerms.of(query);
 
-        if (cleanedQuery.isBlank()) {
+        if (terms.isEmpty()) {
             return matchingIds;
         }
-
-        String[] terms = cleanedQuery.split("\\s+");
 
         StringBuilder ftsQuery = new StringBuilder();
 
@@ -673,9 +689,7 @@ public class SemanticIndex {
                 ftsQuery.append(" OR ");
             }
 
-            ftsQuery.append("\"")
-                    .append(term.replace("\"", "\"\""))
-                    .append("\"");
+            ftsQuery.append("\"").append(term).append("\"*");
         }
 
         String sql = """

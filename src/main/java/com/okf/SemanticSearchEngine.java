@@ -4,7 +4,9 @@ package com.okf;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public class SemanticSearchEngine {
@@ -13,8 +15,13 @@ public class SemanticSearchEngine {
     private final SemanticIndex semanticIndex;
     private final MarkdownContentLoader contentLoader;
 
+    private final java.util.function.DoubleSupplier keywordBoost;
+
     public SemanticSearchEngine(
-            SemanticIndex semanticIndex) {
+            SemanticIndex semanticIndex,
+            java.util.function.DoubleSupplier keywordBoost) {
+
+        this.keywordBoost = keywordBoost;
 
         this.embeddingService =
                 new OllamaEmbeddingService();
@@ -55,57 +62,62 @@ public class SemanticSearchEngine {
             );
         }
 
-        // 2. FTS5 keyword search.
-        List<String> keywordMatches =
-                semanticIndex.searchKeyword(query);
+        // 2. FTS5 keyword search, one meaningful word at a time, so that
+        // rare words count for more than words found in many documents.
+        List<String> terms = QueryTerms.of(query);
+        Map<String, Set<String>> matches = new LinkedHashMap<>();
+        Map<String, Double> weights = new LinkedHashMap<>();
+        double totalWeight = 0.0;
 
-        Set<String> keywordMatchIds =
-                new HashSet<>(keywordMatches);
+        for (String term : terms) {
+            Set<String> ids = new HashSet<>(semanticIndex.searchKeyword(term));
+            double weight = Math.log(1.0 + (double) results.size() / (1.0 + ids.size()));
+            matches.put(term, ids);
+            weights.put(term, weight);
+            totalWeight += weight;
+        }
 
         System.out.println("\n========== HYBRID SEARCH ==========");
-        System.out.println("Query: " + query);
-        System.out.println("FTS5 matches: " + keywordMatches);
+        System.out.println("Query: " + query + " | Key words: " + terms);
 
         // 3. Combine semantic and keyword results.
-        List<SearchResult> combinedResults =
-                new ArrayList<>();
+        List<SearchResult> combinedResults = new ArrayList<>();
 
         for (SearchResult result : results) {
 
-            String documentId =
-                    result.getDocument().getId();
+            Document document = result.getDocument();
+            double matched = 0.0;
 
-            double semanticScore =
-                    result.getSemanticScore();
-
-            double hybridScore = semanticScore;
-
-            if (keywordMatchIds.contains(documentId)) {
-
-                hybridScore += 0.10;
-
-                System.out.println(
-                        "FTS5 boost applied to: " + documentId
-                );
+            for (String term : terms) {
+                if (matches.get(term).contains(document.getId())) {
+                    matched += weights.get(term);
+                }
             }
 
-            // Load the actual Markdown file.
-            String content =
-                    contentLoader.load(documentId);
+            double coverage = totalWeight == 0.0 ? 0.0 : matched / totalWeight;
 
-            System.out.println(
-                    "Loaded Markdown: " + documentId
-                            + " | Characters: " + content.length()
+            String content;
+            try {
+                content = contentLoader.load(document.getId());
+            } catch (java.io.IOException e) {
+                // Deleted since the last index reload: leave it out.
+                System.out.println("Skipping missing file: " + document.getId());
+                continue;
+            }
+
+            SearchResult combined = new SearchResult(
+                    document,
+                    result.getSemanticScore(),
+                    result.getSemanticScore() + keywordBoost.getAsDouble() * coverage,
+                    content
             );
 
-            combinedResults.add(
-                    new SearchResult(
-                            result.getDocument(),
-                            semanticScore,
-                            hybridScore,
-                            content
-                    )
+            List<String> titleTerms = QueryTerms.of(document.getTitle());
+            combined.setKeywordEvidence(
+                    coverage,
+                    !titleTerms.isEmpty() && terms.containsAll(titleTerms)
             );
+            combinedResults.add(combined);
         }
 
         // 4. Sort by final hybrid score.
@@ -118,18 +130,13 @@ public class SemanticSearchEngine {
         // 5. Display both scores for analysis.
         System.out.println("\nHybrid results:");
 
-        for (SearchResult result : combinedResults) {
-
-            System.out.println(
-                    result.getDocument().getId()
-                            + " | Semantic Score: "
-                            + String.format("%.4f",
-                            result.getSemanticScore())
-                            + " | Hybrid Score: "
-                            + String.format("%.4f",
-                            result.getScore())
-            );
-        }
+        combinedResults.stream().limit(5).forEach(result ->
+                System.out.println(String.format(
+                        "%s | semantic %.4f | keywords %.2f | final %.4f",
+                        result.getDocument().getId(),
+                        result.getSemanticScore(),
+                        result.getKeywordScore(),
+                        result.getScore())));
 
         System.out.println("=================================\n");
 

@@ -10,6 +10,15 @@ public class SearchService {
     private volatile SemanticSearchEngine semanticSearchEngine;
     private final MarkdownMetadataService metadataService;
     private final MetadataDocumentMatcher metadataDocumentMatcher;
+    private volatile List<Document> libraryDocuments = List.of();
+
+    @org.springframework.beans.factory.annotation.Value("${okf.search.keyword-boost:0.15}")
+    private double keywordBoost = 0.15;
+
+    public List<Document> getDocuments() {
+        return libraryDocuments;
+    }
+
     public SearchService(MarkdownMetadataService metadataService, MetadataDocumentMatcher metadataDocumentMatcher)throws Exception {
         this.metadataService = metadataService;
         this.metadataDocumentMatcher = metadataDocumentMatcher;
@@ -59,7 +68,8 @@ public class SearchService {
         // Step 6: Initialize semantic search
         // -----------------------------
 
-        semanticSearchEngine = new SemanticSearchEngine(semanticIndex);
+        semanticSearchEngine = new SemanticSearchEngine(semanticIndex, () -> keywordBoost);
+        libraryDocuments = List.copyOf(documents);
 
         // -----------------------------
         // Completion logs

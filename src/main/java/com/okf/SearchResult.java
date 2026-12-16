@@ -43,6 +43,23 @@ public class SearchResult {
         this.content = content;
     }
 
+    // Set by hybrid search: how well the question's key words match this document.
+    private double keywordScore;
+    private boolean titleMatch;
+
+    void setKeywordEvidence(double keywordScore, boolean titleMatch) {
+        this.keywordScore = keywordScore;
+        this.titleMatch = titleMatch;
+    }
+
+    public double getKeywordScore() {
+        return keywordScore;
+    }
+
+    public boolean isTitleMatch() {
+        return titleMatch;
+    }
+
     public Document getDocument() {
         return document;
     }

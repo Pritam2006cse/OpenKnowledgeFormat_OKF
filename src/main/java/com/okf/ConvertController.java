@@ -54,14 +54,16 @@ public class ConvertController {
                 // Define storage directories
                 Path pdfDirectory = projectDirectory.resolve("pdfs");
                 Path knowledgeDirectory = projectDirectory.resolve("knowledge");
+                Path tempDirectory = projectDirectory.resolve("temp"); // ADDED
 
                 // Create directories if they do not exist
                 Files.createDirectories(pdfDirectory);
                 Files.createDirectories(knowledgeDirectory);
+                Files.createDirectories(tempDirectory); // ADDED
 
                 // Define absolute file paths
                 Path pdfPath = pdfDirectory.resolve(baseName + ".pdf");
-                Path markdownPath = knowledgeDirectory.resolve(baseName + ".md");
+                Path markdownPath = tempDirectory.resolve(baseName + ".md"); // CHANGED (was knowledgeDirectory)
 
                 // Python conversion script
                 Path pythonScript = projectDirectory.resolve("pdf_to_markdown.py");

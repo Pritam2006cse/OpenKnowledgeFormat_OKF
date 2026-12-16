@@ -1,15 +1,15 @@
 package com.okf;
 
-import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -19,145 +19,119 @@ public class ConceptDecompositionService {
     private final ObjectMapper objectMapper;
 
     private static final String OLLAMA_URL =
-            "http://localhost:11434/api/generate";
+            "http://127.0.0.1:11434/api/generate";
 
     private static final String MODEL =
             "llama3.2:3b";
 
     public ConceptDecompositionService() {
-
-        this.httpClient =
-                HttpClient.newHttpClient();
-
-        this.objectMapper =
-                new ObjectMapper();
+        this.httpClient = HttpClient.newHttpClient();
+        this.objectMapper = new ObjectMapper();
     }
 
     public List<ConceptNote> decompose(
             String rawMarkdown) throws Exception {
 
-        if (rawMarkdown == null
-                || rawMarkdown.isBlank()) {
-
+        if (rawMarkdown == null || rawMarkdown.isBlank()) {
             throw new IllegalArgumentException(
                     "Raw Markdown is empty."
             );
         }
 
-        String prompt =
-                buildPrompt(rawMarkdown);
+        String prompt = buildPrompt(rawMarkdown);
 
-        String requestBody =
-                objectMapper.writeValueAsString(
-                        new OllamaRequest(
-                                MODEL,
-                                prompt,
-                                false
-                        )
-                );
+        String requestBody = objectMapper.writeValueAsString(
+                new OllamaRequest(MODEL, prompt, false)
+        );
 
-        HttpRequest request =
-                HttpRequest.newBuilder()
-                        .uri(URI.create(OLLAMA_URL))
-                        .header(
-                                "Content-Type",
-                                "application/json"
-                        )
-                        .POST(
-                                HttpRequest.BodyPublishers
-                                        .ofString(requestBody)
-                        )
-                        .build();
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(OLLAMA_URL))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(requestBody))
+                .build();
 
-        HttpResponse<String> response =
-                httpClient.send(
-                        request,
-                        HttpResponse.BodyHandlers.ofString()
-                );
+        HttpResponse<String> response = httpClient.send(
+                request,
+                HttpResponse.BodyHandlers.ofString()
+        );
 
         if (response.statusCode() != 200) {
-
             throw new IOException(
                     "Ollama request failed. HTTP status: "
                             + response.statusCode()
             );
         }
 
-        OllamaResponse ollamaResponse =
-                objectMapper.readValue(
-                        response.body(),
-                        OllamaResponse.class
-                );
+        OllamaResponse ollamaResponse = objectMapper.readValue(
+                response.body(),
+                OllamaResponse.class
+        );
 
-        String generatedText =
-                ollamaResponse.response();
+        System.out.println("\n========== RAW OLLAMA RESPONSE ==========");
+        System.out.println(ollamaResponse.response());
+        System.out.println("========== END RAW RESPONSE ==========\n");
 
-        return parseConcepts(generatedText);
+        return parseConcepts(ollamaResponse.response());
     }
 
-    private String buildPrompt(
-            String rawMarkdown) {
+    private String buildPrompt(String rawMarkdown) {
 
         return """
-                You are the concept decomposition engine
+                You are the concept organization engine
                 of an Open Knowledge Framework called OKF.
 
-                Your job is to analyze the supplied Markdown
-                document and split it into distinct core
-                knowledge concepts.
+                Your task is to organize the supplied source
+                Markdown into separate knowledge concepts.
 
-                IMPORTANT RULES:
+                STRICT CONTENT PRESERVATION RULES:
 
-                1. Identify the actual concepts discussed
-                   in the document.
+                1. The source document is the only source of truth.
 
-                2. Create one standalone knowledge note
-                   for each meaningful concept.
+                2. Preserve the original factual information.
+                   Do not summarize, shorten, or omit facts.
 
-                3. If the entire document represents only
-                   one meaningful concept, return exactly
-                   one note.
+                3. Preserve technical terms, data type names,
+                   definitions, numbers, ranges, examples,
+                   measurements, and explanations.
 
-                4. Do not create unnecessary tiny concepts.
+                4. You may reorganize the source into sections,
+                   but do not change the meaning.
 
-                5. Do not invent information that is not
-                   present in the source document.
+                5. Do not replace actual content with placeholders
+                   such as "...", "etc.", or "content here".
 
-                6. Preserve useful factual information.
+                6. Do not invent facts or add outside knowledge.
 
-                7. Each note must be understandable on its
-                   own without requiring the original document.
+                7. Do not create unnecessary tiny concepts.
 
-                8. Generate a clean resource ID using lowercase
-                   letters, numbers and underscores only.
+                8. If the source is one coherent topic,
+                   return exactly one concept.
 
-                9. The description should briefly explain
-                   what the note contains.
+                9. Every concept must contain meaningful
+                   Markdown content copied or faithfully
+                   reorganized from the source.
 
-                10. Tags should contain useful topic keywords.
+                10. Use lowercase letters, numbers and
+                    underscores for resource IDs.
 
                 11. Return ONLY valid JSON.
-                    Do not use Markdown fences.
-                    Do not add explanations before or after
-                    the JSON.
+                    Do not include Markdown fences.
 
-                Required JSON format:
+                REQUIRED JSON STRUCTURE:
 
                 {
                   "concepts": [
                     {
-                      "resource": "machine_learning",
-                      "title": "Machine Learning",
-                      "description": "A brief description of machine learning.",
-                      "tags": [
-                        "machine learning",
-                        "algorithms",
-                        "training"
-                      ],
-                      "content": "# Machine Learning\\n\\n..."
+                      "resource": "example_topic",
+                      "title": "Example Topic",
+                      "description": "Description of the source content.",
+                      "tags": ["example", "topic"],
+                      "content": "# Example Topic\\n\\nActual source information."
                     }
                   ]
                 }
+
+                Do not use the example text as the actual answer.
 
                 SOURCE DOCUMENT:
 
@@ -165,49 +139,97 @@ public class ConceptDecompositionService {
     }
 
     private List<ConceptNote> parseConcepts(
-            String generatedText)
-            throws IOException {
+            String generatedText) throws IOException {
 
-        String cleaned =
-                generatedText.trim();
-
-        // Remove accidental Markdown JSON fences.
-        if (cleaned.startsWith("```json")) {
-
-            cleaned =
-                    cleaned.substring(7).trim();
+        if (generatedText == null || generatedText.isBlank()) {
+            throw new IOException(
+                    "Ollama returned an empty response."
+            );
         }
 
-        if (cleaned.startsWith("```")) {
+        int firstBrace = generatedText.indexOf('{');
+        int lastBrace = generatedText.lastIndexOf('}');
 
-            cleaned =
-                    cleaned.substring(3).trim();
+        if (firstBrace == -1 || lastBrace <= firstBrace) {
+            throw new IOException(
+                    "Ollama response did not contain a JSON object."
+            );
         }
 
-        if (cleaned.endsWith("```")) {
+        String cleaned = generatedText.substring(
+                firstBrace,
+                lastBrace + 1
+        );
 
-            cleaned =
-                    cleaned.substring(
-                            0,
-                            cleaned.length() - 3
-                    ).trim();
-        }
-
-        ConceptResponse result =
-                objectMapper.readValue(
-                        cleaned,
-                        ConceptResponse.class
-                );
+        ConceptResponse result = objectMapper.readValue(
+                cleaned,
+                ConceptResponse.class
+        );
 
         if (result.concepts() == null
                 || result.concepts().isEmpty()) {
-
             throw new IOException(
                     "Ollama returned no concepts."
             );
         }
 
-        return result.concepts();
+        List<ConceptNote> validConcepts = new ArrayList<>();
+
+        for (ConceptNote concept : result.concepts()) {
+
+            if (concept == null) {
+                continue;
+            }
+
+            if (isBlank(concept.resource())
+                    || isBlank(concept.title())) {
+                throw new IOException(
+                        "A concept is missing its resource or title."
+                );
+            }
+
+            if (isBlank(concept.content())) {
+                System.out.println(
+                        "Skipping concept without content: "
+                                + concept.title()
+                );
+                continue;
+            }
+
+            String content = concept.content().trim();
+
+            if (content.equals("...")
+                    || content.equals("…")
+                    || content.matches(
+                            "(?is)^#{1,6}\\s+.*\\n+\\s*(\\.\\.\\.|…)$"
+                    )) {
+                throw new IOException(
+                        "Concept contains placeholder content: "
+                                + concept.title()
+                );
+            }
+
+            if (content.length() < 40) {
+                throw new IOException(
+                        "Concept content is suspiciously short: "
+                                + concept.title()
+                );
+            }
+
+            validConcepts.add(concept);
+        }
+
+        if (validConcepts.isEmpty()) {
+            throw new IOException(
+                    "Ollama returned no concepts with valid content."
+            );
+        }
+
+        return validConcepts;
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     public record ConceptNote(
@@ -230,9 +252,8 @@ public class ConceptDecompositionService {
             boolean stream
     ) {
     }
-        @JsonIgnoreProperties(ignoreUnknown = true)
-    private record OllamaResponse(
-            String response
-    ) {
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record OllamaResponse(String response) {
     }
 }

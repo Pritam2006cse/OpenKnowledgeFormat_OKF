@@ -3,6 +3,7 @@ package com.okf;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
@@ -28,6 +29,15 @@ public class OllamaChatService {
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(20))
             .build();
+
+    @Value("${okf.ollama.chat-timeout-seconds:90}")
+    private long chatTimeoutSeconds = 90;
+
+    @Value("${okf.ollama.context-tokens:8192}")
+    private int contextTokens = 8192;
+
+    @Value("${okf.ollama.max-answer-tokens:700}")
+    private int maxAnswerTokens = 700;
 
     // =========================================================
     // EXISTING DOCUMENT-SPECIFIC CHAT
@@ -101,7 +111,7 @@ public class OllamaChatService {
                 "content", question
         ));
 
-        return callOllama(messages);
+        return callOllama(messages, -1);
     }
 
 
@@ -134,9 +144,14 @@ public class OllamaChatService {
                 3. Never invent facts or fill missing information
                    using your own knowledge.
 
-                4. If the selected file does not contain enough
-                   information to answer the question, respond with
-                   [NO_EVIDENCE] followed by a brief explanation.
+                4. A list, table or examples under a matching title
+                   or heading DO answer a "what is" or "what are"
+                   question, even without a formal definition. In
+                   that case, present what the file lists.
+
+                   Reply with [NO_EVIDENCE] followed by a brief
+                   explanation only when the file does not contain
+                   the information asked for.
 
                 5. Conversation history may help you understand
                    follow-up questions, but it is NOT a factual source.
@@ -165,29 +180,22 @@ public class OllamaChatService {
                 "content", systemPrompt
         ));
 
-        // Only user messages are retained as conversational context.
-        // Previous assistant answers are not trusted as factual sources.
-        if (history != null && !history.isEmpty()) {
+        // Earlier questions only help to interpret a follow-up. They are listed
+        // as context so the model does not try to answer them again.
+        if (history != null) {
+            List<String> earlier = history.stream()
+                    .filter(item -> item != null && "user".equals(item.getRole())
+                            && item.getContent() != null)
+                    .map(ChatMessageDTO::getContent)
+                    .toList();
 
-            int start = Math.max(0, history.size() - 10);
-
-            for (int i = start; i < history.size(); i++) {
-
-                ChatMessageDTO item = history.get(i);
-
-                if (item == null ||
-                        item.getRole() == null ||
-                        item.getContent() == null) {
-                    continue;
-                }
-
-                if (!item.getRole().equals("user")) {
-                    continue;
-                }
-
-                messages.add(Map.of(
-                        "role", "user",
-                        "content", item.getContent()
+            if (!earlier.isEmpty()) {
+                List<String> recent = earlier.subList(Math.max(0, earlier.size() - 3), earlier.size());
+                messages.set(0, Map.of(
+                        "role", "system",
+                        "content", systemPrompt
+                                + "\nEarlier questions, only for understanding the next one "
+                                + "(do not answer them):\n- " + String.join("\n- ", recent)
                 ));
             }
         }
@@ -197,7 +205,7 @@ public class OllamaChatService {
                 "content", question
         ));
 
-        return callOllama(messages);
+        return callOllama(messages, maxAnswerTokens);
     }
 
 
@@ -206,7 +214,8 @@ public class OllamaChatService {
     // =========================================================
 
     private String callOllama(
-            List<Map<String, String>> messages) throws Exception {
+            List<Map<String, String>> messages,
+            int answerLimit) throws Exception {
 
         Map<String, Object> payload = new LinkedHashMap<>();
 
@@ -214,8 +223,12 @@ public class OllamaChatService {
         payload.put("messages", messages);
         payload.put("stream", false);
 
+        // num_ctx keeps long documents from being silently cut off;
+        // num_predict (-1 = no limit) stops runaway answers.
         payload.put("options", Map.of(
-                "temperature", 0.1
+                "temperature", 0.1,
+                "num_ctx", contextTokens,
+                "num_predict", answerLimit
         ));
 
         String requestBody =
@@ -223,7 +236,7 @@ public class OllamaChatService {
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(OLLAMA_URL))
-                .timeout(Duration.ofMinutes(5))
+                .timeout(Duration.ofSeconds(chatTimeoutSeconds))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                 .build();
