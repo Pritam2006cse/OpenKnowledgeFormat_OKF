@@ -1,11 +1,10 @@
+
 package com.okf;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -33,67 +32,64 @@ public class SemanticIndex {
 
     public SemanticIndex() {
 
-        this.embeddingService =
-                new OllamaEmbeddingService();
-
-        this.documentEmbeddings =
-                new ArrayList<>();
+        this.embeddingService = new OllamaEmbeddingService();
+        this.documentEmbeddings = new ArrayList<>();
 
         initializeDatabase();
     }
 
     /**
-     * Creates the SQLite database and table
+     * Creates the SQLite database and tables
      * if they do not already exist.
      */
     private void initializeDatabase() {
 
         String semanticTableSql = """
                 CREATE TABLE IF NOT EXISTS semantic_documents (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                description TEXT,
-                tags TEXT,
-                hash TEXT NOT NULL,
-                embedding BLOB NOT NULL
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    description TEXT,
+                    tags TEXT,
+                    hash TEXT NOT NULL,
+                    embedding BLOB NOT NULL
                 )
                 """;
 
         String ftsTableSql = """
                 CREATE VIRTUAL TABLE IF NOT EXISTS semantic_documents_fts
                 USING fts5(
-                id UNINDEXED,
-                title,
-                description,
-                tags
+                    id UNINDEXED,
+                    title,
+                    description,
+                    tags
                 )
                 """;
 
         try (Connection connection =
-                DriverManager.getConnection(DATABASE_URL)) {
+                     DriverManager.getConnection(DATABASE_URL)) {
 
-        try (PreparedStatement statement =
-                connection.prepareStatement(semanticTableSql)) {
-
-                statement.executeUpdate();
-        }
-
-        try (PreparedStatement statement =
-                connection.prepareStatement(ftsTableSql)) {
+            try (PreparedStatement statement =
+                         connection.prepareStatement(semanticTableSql)) {
 
                 statement.executeUpdate();
-        }
+            }
 
-        System.out.println(
-                "SQLite semantic index initialized."
-        );
+            try (PreparedStatement statement =
+                         connection.prepareStatement(ftsTableSql)) {
+
+                statement.executeUpdate();
+            }
+
+            System.out.println(
+                    "SQLite semantic index initialized."
+            );
 
         } catch (SQLException e) {
 
-        throw new RuntimeException(
-                "Failed to initialize SQLite semantic index.",
-                e
-        );
+            throw new RuntimeException(
+                    "Failed to initialize SQLite semantic index.",
+                    e
+            );
         }
     }
 
@@ -103,8 +99,7 @@ public class SemanticIndex {
      * Existing embeddings are reused when the
      * semantic Markdown content has not changed.
      */
-    public void buildIndex(
-            List<Document> documents)
+    public void buildIndex(List<Document> documents)
             throws IOException {
 
         documentEmbeddings.clear();
@@ -112,50 +107,29 @@ public class SemanticIndex {
         int reused = 0;
         int generated = 0;
 
-        System.out.println(
-                "\nUpdating semantic index..."
-        );
+        System.out.println("\nUpdating semantic index...");
 
         System.out.println(
-                "Documents available: "
-                        + documents.size()
+                "Documents available: " + documents.size()
         );
 
-        for (Document document :
-                documents) {
+        for (Document document : documents) {
 
-            String documentId =
-                    document.getId();
+            String documentId = document.getId();
 
-            /*
-             * Hash only the actual knowledge.
-             *
-             * Generated OKF links are excluded.
-             */
+            // Exclude generated OKF links from semantic content.
             String semanticContent =
-                    removeAutoLinkBlock(
-                            document.getContent()
-                    );
+                    removeAutoLinkBlock(document.getContent());
 
-            String currentHash =
-                    calculateHash(
-                            semanticContent
-                    );
+            String currentHash = calculateHash(semanticContent);
 
             StoredEmbedding oldEmbedding =
                     findEmbedding(documentId);
 
-            /*
-             * ------------------------------------------------
-             * REUSE EXISTING EMBEDDING
-             * ------------------------------------------------
-             */
-
+            // Reuse existing embedding if content is unchanged.
             if (oldEmbedding != null
                     && currentHash != null
-                    && currentHash.equals(
-                            oldEmbedding.hash()
-                    )) {
+                    && currentHash.equals(oldEmbedding.hash())) {
 
                 DocumentEmbedding documentEmbedding =
                         new DocumentEmbedding(
@@ -163,45 +137,28 @@ public class SemanticIndex {
                                 oldEmbedding.embedding()
                         );
 
-                documentEmbeddings.add(
-                        documentEmbedding
-                );
-                updateFtsIndex(
-                        document
-                );
+                documentEmbeddings.add(documentEmbedding);
+
+                updateFtsIndex(document);
 
                 reused++;
 
                 System.out.println(
-                        "Reusing embedding: "
-                                + document.getTitle()
+                        "Reusing embedding: " + document.getTitle()
                 );
             }
 
-            /*
-             * ------------------------------------------------
-             * GENERATE NEW EMBEDDING
-             * ------------------------------------------------
-             */
-
+            // Generate a new embedding if content has changed.
             else {
 
                 System.out.println(
-                        "Generating embedding: "
-                                + document.getTitle()
+                        "Generating embedding: " + document.getTitle()
                 );
 
-                /*
-                 * Generate the embedding from the
-                 * actual knowledge only.
-                 *
-                 * Auto-generated links are excluded.
-                 */
                 List<Double> embedding =
-                        embeddingService
-                                .getDocumentEmbedding(
-                                        semanticContent
-                                );
+                        embeddingService.getDocumentEmbedding(
+                                semanticContent
+                        );
 
                 if (embedding.isEmpty()) {
 
@@ -219,9 +176,7 @@ public class SemanticIndex {
                                 embedding
                         );
 
-                documentEmbeddings.add(
-                        documentEmbedding
-                );
+                documentEmbeddings.add(documentEmbedding);
 
                 saveEmbedding(
                         document,
@@ -232,49 +187,34 @@ public class SemanticIndex {
                 generated++;
 
                 System.out.println(
-                        "  Dimensions: "
-                                + embedding.size()
+                        "  Dimensions: " + embedding.size()
                 );
             }
         }
 
-        /*
-         * Remove database entries for documents
-         * that no longer exist in knowledge/.
-         */
         removeDeletedDocuments(documents);
 
         System.out.println(
                 "\nSemantic index updated successfully."
         );
 
-        System.out.println(
-                "Embeddings reused: "
-                        + reused
-        );
+        System.out.println("Embeddings reused: " + reused);
+        System.out.println("Embeddings generated: " + generated);
 
         System.out.println(
-                "Embeddings generated: "
-                        + generated
-        );
-
-        System.out.println(
-                "Total embeddings: "
-                        + documentEmbeddings.size()
+                "Total embeddings: " + documentEmbeddings.size()
         );
 
         System.out.println(
                 "Index stored in SQLite: "
-                        + Paths.get("okf.db")
-                                .toAbsolutePath()
+                        + Paths.get("okf.db").toAbsolutePath()
         );
     }
 
     /**
      * Finds an existing embedding by document ID.
      */
-    private StoredEmbedding findEmbedding(
-            String documentId) {
+    private StoredEmbedding findEmbedding(String documentId) {
 
         String sql = """
                 SELECT id, title, hash, embedding
@@ -287,34 +227,23 @@ public class SemanticIndex {
              PreparedStatement statement =
                      connection.prepareStatement(sql)) {
 
-            statement.setString(
-                    1,
-                    documentId
-            );
+            statement.setString(1, documentId);
 
-            try (ResultSet resultSet =
-                         statement.executeQuery()) {
+            try (ResultSet resultSet = statement.executeQuery()) {
 
                 if (!resultSet.next()) {
                     return null;
                 }
 
-                String id =
-                        resultSet.getString("id");
-
-                String title =
-                        resultSet.getString("title");
-
-                String hash =
-                        resultSet.getString("hash");
+                String id = resultSet.getString("id");
+                String title = resultSet.getString("title");
+                String hash = resultSet.getString("hash");
 
                 byte[] embeddingBytes =
                         resultSet.getBytes("embedding");
 
                 List<Double> embedding =
-                        bytesToEmbedding(
-                                embeddingBytes
-                        );
+                        bytesToEmbedding(embeddingBytes);
 
                 return new StoredEmbedding(
                         id,
@@ -360,55 +289,25 @@ public class SemanticIndex {
                         "description"
                 );
 
-        String tags =
-                extractTags(
-                        document.getContent()
-                );
+        String tags = extractTags(document.getContent());
 
-        byte[] embeddingBytes =
-                embeddingToBytes(
-                        embedding
-                );
+        byte[] embeddingBytes = embeddingToBytes(embedding);
 
         try (Connection connection =
                      DriverManager.getConnection(DATABASE_URL);
              PreparedStatement statement =
                      connection.prepareStatement(sql)) {
 
-            statement.setString(
-                    1,
-                    document.getId()
-            );
-
-            statement.setString(
-                    2,
-                    document.getTitle()
-            );
-
-            statement.setString(
-                    3,
-                    description
-            );
-
-            statement.setString(
-                    4,
-                    tags
-            );
-
-            statement.setString(
-                    5,
-                    hash
-            );
-
-            statement.setBytes(
-                    6,
-                    embeddingBytes
-            );
+            statement.setString(1, document.getId());
+            statement.setString(2, document.getTitle());
+            statement.setString(3, description);
+            statement.setString(4, tags);
+            statement.setString(5, hash);
+            statement.setBytes(6, embeddingBytes);
 
             statement.executeUpdate();
-            updateFtsIndex(
-                        document
-                );
+
+            updateFtsIndex(document);
 
         } catch (SQLException e) {
 
@@ -423,8 +322,7 @@ public class SemanticIndex {
      * Deletes database entries for documents
      * that are no longer present in knowledge/.
      */
-    private void removeDeletedDocuments(
-            List<Document> documents) {
+    private void removeDeletedDocuments(List<Document> documents) {
 
         List<String> currentIds =
                 documents.stream()
@@ -441,16 +339,13 @@ public class SemanticIndex {
              ResultSet resultSet =
                      selectStatement.executeQuery()) {
 
-            List<String> idsToDelete =
-                    new ArrayList<>();
+            List<String> idsToDelete = new ArrayList<>();
 
             while (resultSet.next()) {
 
-                String id =
-                        resultSet.getString("id");
+                String id = resultSet.getString("id");
 
                 if (!currentIds.contains(id)) {
-
                     idsToDelete.add(id);
                 }
             }
@@ -461,15 +356,24 @@ public class SemanticIndex {
             try (PreparedStatement deleteStatement =
                          connection.prepareStatement(deleteSql)) {
 
-                for (String id :
-                        idsToDelete) {
+                for (String id : idsToDelete) {
 
-                    deleteStatement.setString(
-                            1,
-                            id
-                    );
-
+                    deleteStatement.setString(1, id);
                     deleteStatement.executeUpdate();
+                }
+            }
+
+            // Also remove deleted documents from the FTS index.
+            String deleteFtsSql =
+                    "DELETE FROM semantic_documents_fts WHERE id = ?";
+
+            try (PreparedStatement deleteFtsStatement =
+                         connection.prepareStatement(deleteFtsSql)) {
+
+                for (String id : idsToDelete) {
+
+                    deleteFtsStatement.setString(1, id);
+                    deleteFtsStatement.executeUpdate();
                 }
             }
 
@@ -482,8 +386,10 @@ public class SemanticIndex {
         }
     }
 
-    private void updateFtsIndex(
-        Document document) {
+    /**
+     * Updates the SQLite FTS5 metadata index.
+     */
+    private void updateFtsIndex(Document document) {
 
         String deleteSql = """
                 DELETE FROM semantic_documents_fts
@@ -492,7 +398,7 @@ public class SemanticIndex {
 
         String insertSql = """
                 INSERT INTO semantic_documents_fts
-                        (id, title, description, tags)
+                    (id, title, description, tags)
                 VALUES (?, ?, ?, ?)
                 """;
 
@@ -502,83 +408,50 @@ public class SemanticIndex {
                         "description"
                 );
 
-        String tags =
-                extractTags(
-                        document.getContent()
-                );
+        String tags = extractTags(document.getContent());
 
         try (Connection connection =
-                        DriverManager.getConnection(
-                                DATABASE_URL
-                        )) {
+                     DriverManager.getConnection(DATABASE_URL)) {
 
-                try (PreparedStatement deleteStatement =
-                        connection.prepareStatement(
-                                deleteSql
-                        )) {
+            try (PreparedStatement deleteStatement =
+                         connection.prepareStatement(deleteSql)) {
 
-                deleteStatement.setString(
-                        1,
-                        document.getId()
-                );
-
+                deleteStatement.setString(1, document.getId());
                 deleteStatement.executeUpdate();
-                }
+            }
 
-                try (PreparedStatement insertStatement =
-                        connection.prepareStatement(
-                                insertSql
-                        )) {
+            try (PreparedStatement insertStatement =
+                         connection.prepareStatement(insertSql)) {
 
-                insertStatement.setString(
-                        1,
-                        document.getId()
-                );
-
-                insertStatement.setString(
-                        2,
-                        document.getTitle()
-                );
-
-                insertStatement.setString(
-                        3,
-                        description
-                );
-
-                insertStatement.setString(
-                        4,
-                        tags
-                );
+                insertStatement.setString(1, document.getId());
+                insertStatement.setString(2, document.getTitle());
+                insertStatement.setString(3, description);
+                insertStatement.setString(4, tags);
 
                 insertStatement.executeUpdate();
-                }
+            }
 
         } catch (SQLException e) {
 
-                throw new RuntimeException(
-                        "Failed to update FTS5 index.",
-                        e
-                );
+            throw new RuntimeException(
+                    "Failed to update FTS5 index.",
+                    e
+            );
         }
-        }
+    }
 
     /**
      * Converts embedding List<Double> into
      * compact binary data for SQLite.
      */
-    private byte[] embeddingToBytes(
-            List<Double> embedding) {
+    private byte[] embeddingToBytes(List<Double> embedding) {
 
         ByteBuffer buffer =
                 ByteBuffer.allocate(
                         embedding.size() * Double.BYTES
-                ).order(
-                        ByteOrder.LITTLE_ENDIAN
-                );
+                ).order(ByteOrder.LITTLE_ENDIAN);
 
-        for (Double value :
-                embedding) {
-
+        for (Double value : embedding) {
             buffer.putDouble(value);
         }
 
@@ -589,12 +462,9 @@ public class SemanticIndex {
      * Converts SQLite binary embedding
      * back into List<Double>.
      */
-    private List<Double> bytesToEmbedding(
-            byte[] bytes) {
+    private List<Double> bytesToEmbedding(byte[] bytes) {
 
-        if (bytes == null
-                || bytes.length == 0) {
-
+        if (bytes == null || bytes.length == 0) {
             return List.of();
         }
 
@@ -607,20 +477,13 @@ public class SemanticIndex {
 
         ByteBuffer buffer =
                 ByteBuffer.wrap(bytes)
-                        .order(
-                                ByteOrder.LITTLE_ENDIAN
-                        );
+                        .order(ByteOrder.LITTLE_ENDIAN);
 
         List<Double> embedding =
-                new ArrayList<>(
-                        bytes.length / Double.BYTES
-                );
+                new ArrayList<>(bytes.length / Double.BYTES);
 
         while (buffer.hasRemaining()) {
-
-            embedding.add(
-                    buffer.getDouble()
-            );
+            embedding.add(buffer.getDouble());
         }
 
         return embedding;
@@ -629,38 +492,25 @@ public class SemanticIndex {
     /**
      * Extracts a simple YAML metadata field.
      */
-    private String extractMetadata(
-            String content,
-            String field) {
+    private String extractMetadata(String content, String field) {
 
-        if (content == null
-                || content.isBlank()) {
-
+        if (content == null || content.isBlank()) {
             return "";
         }
 
-        String[] lines =
-                content.split("\\R");
+        String[] lines = content.split("\\R");
 
-        for (String line :
-                lines) {
+        for (String line : lines) {
 
-            String trimmed =
-                    line.trim();
-
-            String prefix =
-                    field + ":";
+            String trimmed = line.trim();
+            String prefix = field + ":";
 
             if (trimmed.startsWith(prefix)) {
 
                 String value =
-                        trimmed.substring(
-                                prefix.length()
-                        ).trim();
+                        trimmed.substring(prefix.length()).trim();
 
-                return removeQuotes(
-                        value
-                );
+                return removeQuotes(value);
             }
         }
 
@@ -671,32 +521,22 @@ public class SemanticIndex {
      * Extracts YAML tags and stores them
      * as a comma-separated string in SQLite.
      */
-    private String extractTags(
-            String content) {
+    private String extractTags(String content) {
 
-        if (content == null
-                || content.isBlank()) {
-
+        if (content == null || content.isBlank()) {
             return "";
         }
 
-        String[] lines =
-                content.split("\\R");
+        String[] lines = content.split("\\R");
 
-        boolean insideTags =
-                false;
+        boolean insideTags = false;
+        List<String> tags = new ArrayList<>();
 
-        List<String> tags =
-                new ArrayList<>();
+        for (String line : lines) {
 
-        for (String line :
-                lines) {
-
-            String trimmed =
-                    line.trim();
+            String trimmed = line.trim();
 
             if (trimmed.equals("tags:")) {
-
                 insideTags = true;
                 continue;
             }
@@ -705,36 +545,23 @@ public class SemanticIndex {
 
                 if (trimmed.startsWith("- ")) {
 
-                    String tag =
-                            trimmed.substring(
-                                    2
-                            ).trim();
+                    String tag = trimmed.substring(2).trim();
 
-                    tags.add(
-                            removeQuotes(
-                                    tag
-                            )
-                    );
-
+                    tags.add(removeQuotes(tag));
                     continue;
                 }
 
                 if (!trimmed.isEmpty()
                         && !trimmed.startsWith("-")) {
-
                     break;
                 }
             }
         }
 
-        return String.join(
-                ",",
-                tags
-        );
+        return String.join(",", tags);
     }
 
-    private String removeQuotes(
-            String value) {
+    private String removeQuotes(String value) {
 
         if (value == null) {
             return "";
@@ -744,110 +571,71 @@ public class SemanticIndex {
                 && value.startsWith("\"")
                 && value.endsWith("\"")) {
 
-            return value.substring(
-                    1,
-                    value.length() - 1
-            );
+            return value.substring(1, value.length() - 1);
         }
 
         return value;
     }
 
     /**
-     * Removes the automatically generated
-     * Markdown link section.
-     *
-     * This does NOT modify the actual
-     * Markdown document.
+     * Removes the automatically generated Markdown link section.
+     * This does NOT modify the actual Markdown document.
      */
-    private String removeAutoLinkBlock(
-            String content) {
+    private String removeAutoLinkBlock(String content) {
 
-        if (content == null
-                || content.isBlank()) {
-
+        if (content == null || content.isBlank()) {
             return content;
         }
 
-        int startIndex =
-                content.indexOf(
-                        AUTO_LINK_START
-                );
+        int startIndex = content.indexOf(AUTO_LINK_START);
 
         if (startIndex == -1) {
-
             return content;
         }
 
         int endIndex =
-                content.indexOf(
-                        AUTO_LINK_END,
-                        startIndex
-                );
+                content.indexOf(AUTO_LINK_END, startIndex);
 
         if (endIndex == -1) {
-
-            /*
-             * If the start marker exists but
-             * the end marker does not, leave
-             * the content untouched.
-             */
             return content;
         }
 
-        int afterEnd =
-                endIndex
-                        + AUTO_LINK_END.length();
+        int afterEnd = endIndex + AUTO_LINK_END.length();
 
         return (
-                content.substring(
-                        0,
-                        startIndex
-                ).stripTrailing()
-
-                + "\n"
-
-                + content.substring(
-                        afterEnd
-                ).stripLeading()
+                content.substring(0, startIndex).stripTrailing()
+                        + "\n"
+                        + content.substring(afterEnd).stripLeading()
         ).trim();
     }
 
-    private String calculateHash(
-            String content) {
+    /**
+     * Calculates SHA-256 hash of the content.
+     */
+    private String calculateHash(String content) {
 
         try {
 
             MessageDigest digest =
-                    MessageDigest.getInstance(
-                            "SHA-256"
-                    );
+                    MessageDigest.getInstance("SHA-256");
 
             byte[] hash =
                     digest.digest(
-                            content.getBytes(
-                                    StandardCharsets.UTF_8
-                            )
+                            content.getBytes(StandardCharsets.UTF_8)
                     );
 
-            StringBuilder hex =
-                    new StringBuilder();
+            StringBuilder hex = new StringBuilder();
 
-            for (byte b :
-                    hash) {
+            for (byte b : hash) {
 
                 hex.append(
-                        String.format(
-                                "%02x",
-                                b
-                        )
+                        String.format("%02x", b)
                 );
             }
 
             return hex.toString();
 
-        } catch (
-                NoSuchAlgorithmException e) {
+        } catch (NoSuchAlgorithmException e) {
 
             throw new RuntimeException(
                     "SHA-256 algorithm not available.",
@@ -856,70 +644,81 @@ public class SemanticIndex {
         }
     }
 
-    public List<String> searchKeyword(
-        String query) {
+    /**
+     * Searches the FTS5 index using safe natural-language terms.
+     */
+    public List<String> searchKeyword(String query) {
 
-                List<String> matchingIds =
-                        new ArrayList<>();
+        List<String> matchingIds = new ArrayList<>();
 
-                if (query == null
-                        || query.isBlank()) {
+        if (query == null || query.isBlank()) {
+            return matchingIds;
+        }
 
-                        return matchingIds;
+        // Remove punctuation and retain letters, numbers and underscores.
+        String cleanedQuery =
+                query.replaceAll("[^\\p{L}\\p{N}_]+", " ").trim();
+
+        if (cleanedQuery.isBlank()) {
+            return matchingIds;
+        }
+
+        String[] terms = cleanedQuery.split("\\s+");
+
+        StringBuilder ftsQuery = new StringBuilder();
+
+        for (String term : terms) {
+
+            if (ftsQuery.length() > 0) {
+                ftsQuery.append(" OR ");
+            }
+
+            ftsQuery.append("\"")
+                    .append(term.replace("\"", "\"\""))
+                    .append("\"");
+        }
+
+        String sql = """
+                SELECT id
+                FROM semantic_documents_fts
+                WHERE semantic_documents_fts MATCH ?
+                """;
+
+        try (Connection connection =
+                     DriverManager.getConnection(DATABASE_URL);
+             PreparedStatement statement =
+                     connection.prepareStatement(sql)) {
+
+            statement.setString(1, ftsQuery.toString());
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+
+                while (resultSet.next()) {
+                    matchingIds.add(resultSet.getString("id"));
                 }
+            }
 
-                String sql = """
-                        SELECT id
-                        FROM semantic_documents_fts
-                        WHERE semantic_documents_fts
-                                MATCH ?
-                        """;
+        } catch (SQLException e) {
 
-                try (Connection connection =
-                                DriverManager.getConnection(
-                                        DATABASE_URL
-                                );
-                        PreparedStatement statement =
-                                connection.prepareStatement(sql)) {
+            throw new RuntimeException(
+                    "Failed to perform FTS5 keyword search.",
+                    e
+            );
+        }
 
-                        statement.setString(
-                                1,
-                                query
-                        );
+        return matchingIds;
+    }
 
-                        try (ResultSet resultSet =
-                                statement.executeQuery()) {
-
-                        while (resultSet.next()) {
-
-                                matchingIds.add(
-                                        resultSet.getString("id")
-                                );
-                        }
-                        }
-
-                } catch (SQLException e) {
-
-                        throw new RuntimeException(
-                                "Failed to perform FTS5 keyword search.",
-                                e
-                        );
-                }
-
-                return matchingIds;
-                }
-    public List<DocumentEmbedding>
-    getDocumentEmbeddings() {
-
+    /**
+     * Returns all loaded document embeddings.
+     */
+    public List<DocumentEmbedding> getDocumentEmbeddings() {
         return documentEmbeddings;
     }
 
     /**
-     * SQLite representation of one
-     * stored semantic embedding.
-     *
-     * Markdown content is deliberately
-     * NOT stored here.
+     * SQLite representation of one stored semantic embedding.
+     * Markdown content is deliberately NOT stored here.
      */
     private record StoredEmbedding(
             String id,

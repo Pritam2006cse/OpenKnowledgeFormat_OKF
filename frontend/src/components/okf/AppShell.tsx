@@ -4,7 +4,7 @@ import { Library, Search, UploadCloud } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { IntroLoader } from "./IntroLoader";
 import { cn } from "@/lib/utils";
-
+import { GlobalAssistant } from "./GlobalAssistant";
 const NAV = [
   { to: "/", label: "Upload", icon: UploadCloud },
   { to: "/knowledge", label: "Knowledge", icon: Library },
@@ -97,12 +97,14 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main
+            <main
         key={path}
         className="relative z-10 mx-auto min-h-[calc(100vh-76px)] max-w-6xl px-4 py-8 animate-fade-up sm:px-6 sm:py-12"
       >
         {children}
       </main>
+
+      <GlobalAssistant />
     </div>
   );
 }
