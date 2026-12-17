@@ -1,235 +1,148 @@
+
 package com.okf;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.util.ArrayList;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 @Service
 public class ConceptDecompositionService {
 
-    private final HttpClient httpClient;
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
-    private static final String OLLAMA_URL =
-            "http://127.0.0.1:11434/api/generate";
+    public ProcessedDocument processPdf(Path pdfPath) throws Exception {
 
-    private static final String MODEL =
-            "llama3.2:3b";
-
-    public ConceptDecompositionService() {
-        this.httpClient = HttpClient.newHttpClient();
-        this.objectMapper = new ObjectMapper();
-    }
-
-    public List<ConceptNote> decompose(
-            String rawMarkdown) throws Exception {
-
-        if (rawMarkdown == null || rawMarkdown.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Raw Markdown is empty."
-            );
+        if (pdfPath == null || !Files.isRegularFile(pdfPath)) {
+            throw new IOException("PDF file does not exist: " + pdfPath);
         }
 
-        String prompt = buildPrompt(rawMarkdown);
+        Path projectRoot = Path.of("").toAbsolutePath().normalize();
+        Path processorDirectory = projectRoot.resolve("DocumentProcessor");
+        Path script = processorDirectory.resolve("main.py");
 
-        String requestBody = objectMapper.writeValueAsString(
-                new OllamaRequest(MODEL, prompt, false)
-        );
-
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(OLLAMA_URL))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(requestBody))
-                .build();
-
-        HttpResponse<String> response = httpClient.send(
-                request,
-                HttpResponse.BodyHandlers.ofString()
-        );
-
-        if (response.statusCode() != 200) {
+        if (!Files.isRegularFile(script)) {
             throw new IOException(
-                    "Ollama request failed. HTTP status: "
-                            + response.statusCode()
+                    "DocumentProcessor script not found: " + script
             );
         }
 
-        OllamaResponse ollamaResponse = objectMapper.readValue(
-                response.body(),
-                OllamaResponse.class
+        Path outputJson = Files.createTempFile(
+                "okf-concepts-", ".json"
         );
 
-        System.out.println("\n========== RAW OLLAMA RESPONSE ==========");
-        System.out.println(ollamaResponse.response());
-        System.out.println("========== END RAW RESPONSE ==========\n");
-
-        return parseConcepts(ollamaResponse.response());
-    }
-
-    private String buildPrompt(String rawMarkdown) {
-
-        return """
-                You are the concept organization engine
-                of an Open Knowledge Framework called OKF.
-
-                Your task is to organize the supplied source
-                Markdown into separate knowledge concepts.
-
-                STRICT CONTENT PRESERVATION RULES:
-
-                1. The source document is the only source of truth.
-
-                2. Preserve the original factual information.
-                   Do not summarize, shorten, or omit facts.
-
-                3. Preserve technical terms, data type names,
-                   definitions, numbers, ranges, examples,
-                   measurements, and explanations.
-
-                4. You may reorganize the source into sections,
-                   but do not change the meaning.
-
-                5. Do not replace actual content with placeholders
-                   such as "...", "etc.", or "content here".
-
-                6. Do not invent facts or add outside knowledge.
-
-                7. Do not create unnecessary tiny concepts.
-
-                8. If the source is one coherent topic,
-                   return exactly one concept.
-
-                9. Every concept must contain meaningful
-                   Markdown content copied or faithfully
-                   reorganized from the source.
-
-                10. Use lowercase letters, numbers and
-                    underscores for resource IDs.
-
-                11. Return ONLY valid JSON.
-                    Do not include Markdown fences.
-
-                REQUIRED JSON STRUCTURE:
-
-                {
-                  "concepts": [
-                    {
-                      "resource": "example_topic",
-                      "title": "Example Topic",
-                      "description": "Description of the source content.",
-                      "tags": ["example", "topic"],
-                      "content": "# Example Topic\\n\\nActual source information."
-                    }
-                  ]
-                }
-
-                Do not use the example text as the actual answer.
-
-                SOURCE DOCUMENT:
-
-                """ + rawMarkdown;
-    }
-
-    private List<ConceptNote> parseConcepts(
-            String generatedText) throws IOException {
-
-        if (generatedText == null || generatedText.isBlank()) {
-            throw new IOException(
-                    "Ollama returned an empty response."
-            );
-        }
-
-        int firstBrace = generatedText.indexOf('{');
-        int lastBrace = generatedText.lastIndexOf('}');
-
-        if (firstBrace == -1 || lastBrace <= firstBrace) {
-            throw new IOException(
-                    "Ollama response did not contain a JSON object."
-            );
-        }
-
-        String cleaned = generatedText.substring(
-                firstBrace,
-                lastBrace + 1
+        Path processLog = Files.createTempFile(
+                "okf-processor-", ".log"
         );
 
-        ConceptResponse result = objectMapper.readValue(
-                cleaned,
-                ConceptResponse.class
-        );
+        try {
+            String python = findPythonExecutable();
 
-        if (result.concepts() == null
-                || result.concepts().isEmpty()) {
-            throw new IOException(
-                    "Ollama returned no concepts."
+            ProcessBuilder builder = new ProcessBuilder(
+                    python,
+                    script.toString(),
+                    pdfPath.toAbsolutePath().toString(),
+                    outputJson.toAbsolutePath().toString()
             );
-        }
 
-        List<ConceptNote> validConcepts = new ArrayList<>();
+            builder.directory(projectRoot.toFile());
+            builder.redirectErrorStream(true);
+            builder.redirectOutput(processLog.toFile());
 
-        for (ConceptNote concept : result.concepts()) {
+            System.out.println(
+                    "Starting DocumentProcessor: " + script
+            );
 
-            if (concept == null) {
-                continue;
-            }
+            System.out.println(
+                    "Python executable: " + python
+            );
 
-            if (isBlank(concept.resource())
-                    || isBlank(concept.title())) {
+            Process process = builder.start();
+
+            boolean completed = process.waitFor(
+                    15, TimeUnit.MINUTES
+            );
+
+            if (!completed) {
+                process.destroyForcibly();
+
                 throw new IOException(
-                        "A concept is missing its resource or title."
+                        "Document processing timed out after 15 minutes."
                 );
             }
 
-            if (isBlank(concept.content())) {
-                System.out.println(
-                        "Skipping concept without content: "
-                                + concept.title()
-                );
-                continue;
-            }
+            String log = Files.readString(
+                    processLog,
+                    StandardCharsets.UTF_8
+            );
 
-            String content = concept.content().trim();
+            System.out.println(
+                    "DocumentProcessor output:\n" + log
+            );
 
-            if (content.equals("...")
-                    || content.equals("…")
-                    || content.matches(
-                            "(?is)^#{1,6}\\s+.*\\n+\\s*(\\.\\.\\.|…)$"
-                    )) {
+            if (process.exitValue() != 0) {
                 throw new IOException(
-                        "Concept contains placeholder content: "
-                                + concept.title()
+                        "DocumentProcessor failed:\n" + log
                 );
             }
 
-            if (content.length() < 40) {
+            if (!Files.isRegularFile(outputJson)
+                    || Files.size(outputJson) == 0) {
+
                 throw new IOException(
-                        "Concept content is suspiciously short: "
-                                + concept.title()
+                        "DocumentProcessor did not produce JSON output."
                 );
             }
 
-            validConcepts.add(concept);
+            ProcessorResponse response = objectMapper.readValue(
+                    outputJson.toFile(),
+                    ProcessorResponse.class
+            );
+
+            if (response.concepts() == null
+                    || response.concepts().isEmpty()) {
+
+                throw new IOException(
+                        "DocumentProcessor returned no concepts."
+                );
+            }
+
+            return new ProcessedDocument(
+                    response.markdown(),
+                    response.concepts()
+            );
+
+        } finally {
+            Files.deleteIfExists(outputJson);
+            Files.deleteIfExists(processLog);
         }
+    }
 
-        if (validConcepts.isEmpty()) {
+    private String findPythonExecutable() throws IOException {
+
+        String configured = System.getenv("OKF_PYTHON");
+
+        if (configured != null && !configured.isBlank()) {
+
+            Path configuredPath = Path.of(configured);
+
+            if (Files.isRegularFile(configuredPath)) {
+                return configuredPath.toAbsolutePath().toString();
+            }
+
             throw new IOException(
-                    "Ollama returned no concepts with valid content."
+                    "OKF_PYTHON does not point to a valid Python executable: "
+                            + configured
             );
         }
 
-        return validConcepts;
-    }
-
-    private boolean isBlank(String value) {
-        return value == null || value.isBlank();
+        // Uses globally installed Python from Windows PATH.
+        return "python";
     }
 
     public record ConceptNote(
@@ -237,23 +150,22 @@ public class ConceptDecompositionService {
             String title,
             String description,
             List<String> tags,
-            String content
-    ) {
-    }
+            String content,
+            String source_file,
+            String publication_date,
+            String date_basis
+    ) {}
 
-    private record ConceptResponse(
+    public record ProcessedDocument(
+            String markdown,
             List<ConceptNote> concepts
-    ) {
-    }
+    ) {}
 
-    private record OllamaRequest(
-            String model,
-            String prompt,
-            boolean stream
-    ) {
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    private record OllamaResponse(String response) {
-    }
+    private record ProcessorResponse(
+            String markdown,
+            String source_file,
+            String publication_date,
+            String date_basis,
+            List<ConceptNote> concepts
+    ) {}
 }
