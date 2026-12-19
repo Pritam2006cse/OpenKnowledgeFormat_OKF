@@ -1,23 +1,30 @@
 ---
 type: document
 title: "Computer Vision"
-description: "Computer Vision Computer vision allows a robot to understand information contained in images and video."
+description: "A technology that allows a robot to understand information contained in images and video."
 tags:
-  - "computer"
-  - "vision"
-  - "allows"
-  - "information"
-  - "visual"
+  - "computer_vision"
+  - "robotics"
   - "algorithms"
-  - "cameras"
-  - "capture"
 resource: "computer_vision"
-timestamp: "2026-12-12"
+timestamp: "2026-11-28"
 ---
 
 # Computer Vision
 
+A technology that allows a robot to understand information contained in images and video.
+
+# Computer Vision
+
+Computer vision allows a robot to understand information contained in images and video. Cameras can capture visual data, while computer vision algorithms can identify objects, detect edges, estimate movement, and recognize scenes.
+
+# Computer Vision
+
 Computer vision allows a robot to understand information contained in images and video. Cameras can capture visual data, while computer vision algorithms can identify objects, detect edges, estimate movement, and recognize scenes. This allows robots to interact with their surroundings using visual information.
+
+# Computer Vision
+
+Cameras can capture visual data, while computer vision algorithms can identify objects, detect edges, estimate movement, and recognize scenes.
 
 <!-- OKF_AUTO_LINKS_START -->
 

@@ -34,6 +34,15 @@ public class MarkdownLoader {
                 return line.substring(2).trim();
             }
         }
+        // Concept files keep their title in the YAML metadata instead.
+        for (String line : content.split("\\R")) {
+            if (line.startsWith("title:")) {
+                String title = line.substring(6).trim().replaceAll("^\"|\"$", "");
+                if (!title.isEmpty()) {
+                    return title;
+                }
+            }
+        }
         return "Untitled";
     }
 }

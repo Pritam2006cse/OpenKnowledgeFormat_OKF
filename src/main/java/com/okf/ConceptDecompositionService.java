@@ -51,6 +51,9 @@ public class ConceptDecompositionService {
             );
 
             builder.directory(projectRoot.toFile());
+            // Windows would otherwise write the log in a legacy encoding,
+            // which fails on many symbols and cannot be read back as UTF-8.
+            builder.environment().put("PYTHONUTF8", "1");
             builder.redirectErrorStream(true);
             builder.redirectOutput(processLog.toFile());
 

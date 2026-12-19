@@ -31,6 +31,6 @@ business and entertainment.
 ## Related Knowledge
 
 - [Smartphones](smartphone.md)
-- [Robotics](robotics.md)
+- [Computer Networks](computer_networks.md)
 
 <!-- OKF_AUTO_LINKS_END -->

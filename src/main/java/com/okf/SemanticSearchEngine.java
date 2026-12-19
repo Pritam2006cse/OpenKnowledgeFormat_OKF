@@ -1,9 +1,12 @@
+
 package com.okf;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public class SemanticSearchEngine {
@@ -12,8 +15,13 @@ public class SemanticSearchEngine {
     private final SemanticIndex semanticIndex;
     private final MarkdownContentLoader contentLoader;
 
+    private final java.util.function.DoubleSupplier keywordBoost;
+
     public SemanticSearchEngine(
-            SemanticIndex semanticIndex) {
+            SemanticIndex semanticIndex,
+            java.util.function.DoubleSupplier keywordBoost) {
+
+        this.keywordBoost = keywordBoost;
 
         this.embeddingService =
                 new OllamaEmbeddingService();
@@ -25,162 +33,112 @@ public class SemanticSearchEngine {
                 new MarkdownContentLoader();
     }
 
-    public List<SearchResult> search(
-            String query)
+    public List<SearchResult> search(String query)
             throws Exception {
 
         List<Double> queryEmbedding =
-                embeddingService
-                        .getQueryEmbedding(query);
+                embeddingService.getQueryEmbedding(query);
 
         if (queryEmbedding.isEmpty()) {
             return new ArrayList<>();
         }
 
-        /*
-         * ------------------------------------------------
-         * 1. SEMANTIC SEARCH
-         * ------------------------------------------------
-         */
-
-        List<SearchResult> results =
-                new ArrayList<>();
+        // 1. Semantic search.
+        List<SearchResult> results = new ArrayList<>();
 
         for (DocumentEmbedding documentEmbedding :
-                semanticIndex
-                        .getDocumentEmbeddings()) {
+                semanticIndex.getDocumentEmbeddings()) {
 
-            double similarity =
-                    cosineSimilarity(
-                            queryEmbedding,
-                            documentEmbedding
-                                    .getEmbedding()
-                    );
+            double similarity = cosineSimilarity(
+                    queryEmbedding,
+                    documentEmbedding.getEmbedding()
+            );
 
             results.add(
                     new SearchResult(
-                            documentEmbedding
-                                    .getDocument(),
+                            documentEmbedding.getDocument(),
                             similarity
                     )
             );
         }
 
-        /*
-         * ------------------------------------------------
-         * 2. FTS5 KEYWORD SEARCH
-         * ------------------------------------------------
-         */
+        // 2. FTS5 keyword search, one meaningful word at a time, so that
+        // rare words count for more than words found in many documents.
+        List<String> terms = QueryTerms.of(query);
+        Map<String, Set<String>> matches = new LinkedHashMap<>();
+        Map<String, Double> weights = new LinkedHashMap<>();
+        double totalWeight = 0.0;
 
-        List<String> keywordMatches =
-                semanticIndex.searchKeyword(query);
-
-        Set<String> keywordMatchIds =
-                new HashSet<>(
-                        keywordMatches
-                );
-
-        System.out.println(
-                "\n========== HYBRID SEARCH =========="
-        );
-
-        System.out.println(
-                "Query: " + query
-        );
-
-        System.out.println(
-                "FTS5 matches: "
-                        + keywordMatches
-        );
-
-        /*
-         * ------------------------------------------------
-         * 3. COMBINE RESULTS
-         * ------------------------------------------------
-         */
-
-        List<SearchResult> combinedResults =
-                new ArrayList<>();
-
-        for (SearchResult result :
-                results) {
-
-            String documentId =
-                    result.getDocument()
-                            .getId();
-
-            double finalScore =
-                    result.getScore();
-
-            if (keywordMatchIds.contains(
-                    documentId)) {
-
-                System.out.println(
-                        "FTS5 boost applied to: "
-                                + documentId
-                );
-
-                finalScore += 0.10;
-            }
-
-            /*
-             * Load the actual Markdown file.
-             */
-            String content =
-                    contentLoader.load(
-                            documentId
-                    );
-                System.out.println(
-                        "Loaded Markdown: "
-                                + documentId
-                                + " | Characters: "
-                                + content.length()
-                );
-            combinedResults.add(
-                    new SearchResult(
-                            result.getDocument(),
-                            finalScore,
-                            content
-                    )
-            );
+        for (String term : terms) {
+            Set<String> ids = new HashSet<>(semanticIndex.searchKeyword(term));
+            double weight = Math.log(1.0 + (double) results.size() / (1.0 + ids.size()));
+            matches.put(term, ids);
+            weights.put(term, weight);
+            totalWeight += weight;
         }
 
-        /*
-         * ------------------------------------------------
-         * 4. SORT
-         * ------------------------------------------------
-         */
+        System.out.println("\n========== HYBRID SEARCH ==========");
+        System.out.println("Query: " + query + " | Key words: " + terms);
 
+        // 3. Combine semantic and keyword results.
+        List<SearchResult> combinedResults = new ArrayList<>();
+
+        for (SearchResult result : results) {
+
+            Document document = result.getDocument();
+            double matched = 0.0;
+
+            for (String term : terms) {
+                if (matches.get(term).contains(document.getId())) {
+                    matched += weights.get(term);
+                }
+            }
+
+            double coverage = totalWeight == 0.0 ? 0.0 : matched / totalWeight;
+
+            String content;
+            try {
+                content = contentLoader.load(document.getId());
+            } catch (java.io.IOException e) {
+                // Deleted since the last index reload: leave it out.
+                System.out.println("Skipping missing file: " + document.getId());
+                continue;
+            }
+
+            SearchResult combined = new SearchResult(
+                    document,
+                    result.getSemanticScore(),
+                    result.getSemanticScore() + keywordBoost.getAsDouble() * coverage,
+                    content
+            );
+
+            List<String> titleTerms = QueryTerms.of(document.getTitle());
+            combined.setKeywordEvidence(
+                    coverage,
+                    !titleTerms.isEmpty() && terms.containsAll(titleTerms)
+            );
+            combinedResults.add(combined);
+        }
+
+        // 4. Sort by final hybrid score.
         combinedResults.sort(
                 Comparator.comparingDouble(
                         SearchResult::getScore
                 ).reversed()
         );
 
-        /*
-         * ------------------------------------------------
-         * DEBUG OUTPUT
-         * ------------------------------------------------
-         */
+        // 5. Display both scores for analysis.
+        System.out.println("\nHybrid results:");
 
-        System.out.println(
-                "Hybrid results:"
-        );
+        combinedResults.stream().limit(5).forEach(result ->
+                System.out.println(String.format(
+                        "%s | semantic %.4f | keywords %.2f | final %.4f",
+                        result.getDocument().getId(),
+                        result.getSemanticScore(),
+                        result.getKeywordScore(),
+                        result.getScore())));
 
-        for (SearchResult result :
-                combinedResults) {
-
-            System.out.println(
-                    result.getDocument()
-                            .getId()
-                    + " -> "
-                    + result.getScore()
-            );
-        }
-
-        System.out.println(
-                "=================================\n"
-        );
+        System.out.println("=================================\n");
 
         return combinedResults;
     }
@@ -189,8 +147,7 @@ public class SemanticSearchEngine {
             List<Double> vectorA,
             List<Double> vectorB) {
 
-        if (vectorA.size()
-                != vectorB.size()) {
+        if (vectorA.size() != vectorB.size()) {
 
             throw new IllegalArgumentException(
                     "Vectors must have the same dimensions."
@@ -201,38 +158,21 @@ public class SemanticSearchEngine {
         double magnitudeA = 0.0;
         double magnitudeB = 0.0;
 
-        for (int i = 0;
-             i < vectorA.size();
-             i++) {
+        for (int i = 0; i < vectorA.size(); i++) {
 
-            double a =
-                    vectorA.get(i);
+            double a = vectorA.get(i);
+            double b = vectorB.get(i);
 
-            double b =
-                    vectorB.get(i);
-
-            dotProduct +=
-                    a * b;
-
-            magnitudeA +=
-                    a * a;
-
-            magnitudeB +=
-                    b * b;
+            dotProduct += a * b;
+            magnitudeA += a * a;
+            magnitudeB += b * b;
         }
 
-        if (magnitudeA == 0.0
-                || magnitudeB == 0.0) {
-
+        if (magnitudeA == 0.0 || magnitudeB == 0.0) {
             return 0.0;
         }
 
         return dotProduct /
-                (
-                        Math.sqrt(magnitudeA)
-                                * Math.sqrt(
-                                magnitudeB
-                        )
-                );
+                (Math.sqrt(magnitudeA) * Math.sqrt(magnitudeB));
     }
 }
