@@ -3,6 +3,10 @@ package com.okf;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Prepares one Markdown document for the chat model: removes metadata and
@@ -14,13 +18,41 @@ final class DocumentExcerpt {
     private DocumentExcerpt() {
     }
 
+    private static final Pattern SOURCE_BLOCK = Pattern.compile(
+            "(?s)<!-- OKF_SOURCE_START: (\\w+)[^>]*?(?:STATUS: (\\w+))? -->(.*?)<!-- OKF_SOURCE_END: \\1 -->");
+
+    private static final Pattern VERSION_DETAILS = Pattern.compile(
+            "(?m)^(## Source Information|\\*\\*(Version|Source|Version ID|Version status|"
+                    + "Publication date|Date basis):\\*\\*.*)$\\n?");
+
+    /**
+     * A file keeps earlier uploads of the same PDF. Only the newest is shown to
+     * the model: CURRENT, or PREVIOUS when the latest upload no longer has the
+     * topic. ARCHIVED versions are never used.
+     */
+    private static String latestVersions(String markdown) {
+        Set<String> current = SOURCE_BLOCK.matcher(markdown).results()
+                .filter(block -> "CURRENT".equals(block.group(2)))
+                .map(block -> block.group(1))
+                .collect(Collectors.toSet());
+
+        return SOURCE_BLOCK.matcher(markdown).replaceAll(block -> {
+            String status = block.group(2) == null ? "CURRENT" : block.group(2);
+            boolean use = status.equals("CURRENT")
+                    || (status.equals("PREVIOUS") && !current.contains(block.group(1)));
+            return use
+                    ? Matcher.quoteReplacement(
+                            VERSION_DETAILS.matcher(block.group(3)).replaceAll("").trim())
+                    : "";
+        });
+    }
+
     static String of(String markdown, String question, int limit) {
         if (markdown == null) {
             return "";
         }
 
-        String text = markdown
-                .replace("\r\n", "\n")
+        String text = latestVersions(markdown.replace("\r\n", "\n"))
                 .replaceAll("(?s)\\A\\s*---\n.*?\n---\n", "")
                 .replaceAll("(?s)<!-- OKF_AUTO_LINKS_START -->.*?<!-- OKF_AUTO_LINKS_END -->", "")
                 .trim();

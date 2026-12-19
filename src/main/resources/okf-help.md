@@ -20,7 +20,7 @@ The AI models run locally through Ollama.
 ### How to upload a PDF
 1. Open the **Upload** page.
 2. Drag a PDF onto the drop area, or click **choose files**.
-3. Wait for the file to show as converted. Larger files can take several minutes because a local AI model processes them.
+3. Wait for the file to show as converted. Large or scanned PDFs take longer.
 4. Click **Process Knowledge**.
 
 **Note:** the page lists PDF, DOCX, TXT and MD, but conversion currently works for **PDF only**.
@@ -29,13 +29,15 @@ The AI models run locally through Ollama.
 ### How Markdown conversion works
 Yes, OKF converts uploaded PDFs to Markdown.
 
-1. The PDF is saved in the project's `pdfs` folder.
-2. A Python script extracts the text of each page.
-3. A local Ollama model splits that text into separate concepts.
-4. Each concept is saved as a Markdown file in the `knowledge` folder, or merged into a matching file.
+1. A copy of the PDF is saved in the project's `pdfs` folder.
+2. **Docling** extracts the text and structure as Markdown. OCR is used when little text is found.
+3. The text is split into concept notes by its headings. No AI model rewrites it.
+4. Each concept is saved in the `knowledge` folder, or added to a matching file.
 5. The search index is rebuilt.
 
-**Limitation:** there is no OCR, so scanned or picture-only PDFs give little or no text.
+Uploading a PDF with the same filename again adds a new version. The assistant answers from the newest one.
+
+**Note:** in a PDF that mixes typed text and pictures of text, the pictured text may be missed.
 
 ## where
 ### Where to find your converted documents
